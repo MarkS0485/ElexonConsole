@@ -1,0 +1,20 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+artifacts/
+
+# Local configuration and runtime output
+.env
+.env.*
+!.env.example
+capture/
+tags.jsonl
+index/index.json
+/data/
+/exports/
+
+# Local copy of Elexon's API definition
+/spec/elexon_spec.json
