@@ -14,19 +14,37 @@ public sealed record DashboardOptions(int BeforeMin, int AfterMin);
 public sealed class Host
 {
     readonly Feeds _feeds; readonly Store _store; readonly DashboardOptions _opt;
-    readonly List<IScreen> _screens; readonly List<Feed> _all;
-    int _cur;
+    readonly List<IScreen> _screens; readonly List<Feed> _all = new();
+    int _cur, _width = 240; bool _goto;
+    readonly AlertEngine _alerts; readonly History _history; readonly TagSaver _tags; DateTime _lastHist = DateTime.MinValue;
+    /// <summary>No network: feeds are not polled and the replay screen is shown (--offline).</summary>
+    public bool Offline { get; set; }
+    /// <summary>Download the full data for a tag's window after it has passed (--no-tag-export turns this off).</summary>
+    public bool TagExport { get => _tags.Download; set => _tags.Download = value; }
+    /// <summary>Seconds between history snapshots; 0 turns recording off (--history-interval, --no-history).</summary>
+    public int HistoryEverySec { get; set; } = 60;
+    public int ScreenNumber(IScreen s) => _screens.IndexOf(s) + 1;
+    public ReplayScreen Replay => _screens.OfType<ReplayScreen>().First();
+    public void Select(IScreen s) { _cur = _screens.IndexOf(s); }
+    /// <summary>Hotkey per screen (the glossary is always ?). Digits switch directly; g then a letter reaches the rest. Tab and Shift+Tab cycle.</summary>
+    static readonly string[] ScreenKeys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "gs", "gp", "gb", "ga", "gr", "gc", "gh", "gx", "ge", "gf" };
+    string KeyOf(int i) => i == _screens.Count - 1 ? "?" : i < ScreenKeys.Length ? ScreenKeys[i] : "";
     string? _tagBuf; string _tagMsg = "";
 
-    public Host(IElexonApi api, Store store, Feeds feeds, DashboardOptions opt, double meters = 27_000_000)
+    public Host(IElexonApi api, Store store, Feeds feeds, DashboardOptions opt, double meters = 27_000_000, AlertConfig? alerts = null)
     {
         _feeds = feeds; _store = store; _opt = opt;
+        _history = new History(store.Dir); _tags = new TagSaver(api, store);
+        _alerts = new AlertEngine(alerts ?? new AlertConfig(), store.Dir);
+        TriadWatch.TightMarginMw = _alerts.Cfg.LowMarginMw;
+        feeds.HighPriceFloor = Math.Min(100, _alerts.Cfg.HighPriceThresholdGbpPerMwh);
         _screens = new List<IScreen>
         {
             new DashboardScreen(feeds), new AssetsScreen(feeds), new MarketsScreen(feeds),
-            new SettlementScreen(feeds), new GridScreen(feeds), new NoticesScreen(feeds), new GaugesScreen(feeds), new EconomicsScreen(feeds, meters), new GlossaryScreen(),
+            new SettlementScreen(feeds), new GridScreen(feeds), new NoticesScreen(feeds), new GaugesScreen(feeds), new EconomicsScreen(feeds, meters),
+            new FlowsScreen(feeds), new ForecastsScreen(feeds), new StackScreen(feeds), new PeakScreen(feeds), new ServicesScreen(feeds), new AlertsScreen(_alerts), new ReplayScreen(_history), new CompareScreen(feeds), new HealthScreen(feeds, () => _all), new HighPriceScreen(feeds, _alerts), new BessScreen(feeds), new FinancialsScreen(feeds), new GlossaryScreen(),
         };
-        _all = feeds.All.ToList();
+        _all.AddRange(feeds.All);
         for (int i = 0; i < _screens.Count; i++)
         {
             int idx = i;
@@ -37,6 +55,9 @@ public sealed class Host
     public int ScreenCount => _screens.Count;
     public AssetsScreen Assets => (AssetsScreen)_screens[1];
     public SettlementScreen Settlement => (SettlementScreen)_screens[3];
+    public HighPriceScreen HighPrice => _screens.OfType<HighPriceScreen>().First();
+    public CompareScreen Compare => _screens.OfType<CompareScreen>().First();
+    public StackScreen Stack => _screens.OfType<StackScreen>().First();
 
     // ---- chrome ---------------------------------------------------------------------------------------------
     IRenderable Header()
@@ -44,9 +65,11 @@ public sealed class Host
         var now = DateTime.UtcNow; var (d, p) = SettlementTime.At(now);
         var start = SettlementTime.PeriodStartUtc(d, p);
         var due = _all.Where(f => !f.Busy && (f.Gate?.Invoke() ?? true)).Select(f => (f, f.NextDue)).OrderBy(x => x.NextDue).FirstOrDefault();
-        string next = due.f == null ? "fetching..." : $"next fetch {Math.Max(0, (int)(due.NextDue - now).TotalSeconds)}s ({Esc(due.f.Source)})";
-        string Key(int i) => i == _screens.Count - 1 ? "?" : (i + 1).ToString();
-        var tabs = string.Join(" ", _screens.Select((s, i) => i == _cur ? $"[bold white on #012169] {Key(i)} {s.Title} [/]" : $"[grey][[{Key(i)}]] {s.Title}[/]"));
+        string next = Offline ? "[bold yellow]OFFLINE: replaying recorded history, no network[/]" : due.f == null ? "fetching..." : $"next fetch {Math.Max(0, (int)(due.NextDue - now).TotalSeconds)}s ({Esc(due.f.Source)})";
+        string Key(int i) { var k = KeyOf(i); return k.Length == 2 ? "g" + k[1] : k; }
+        string Tabs(bool compact) => string.Join(compact ? " " : " ", _screens.Select((s, i) => i == _cur ? $"[bold white on #012169] {Key(i)} {s.Title} [/]" : compact ? $"[grey]{Key(i)} {s.Title}[/]" : $"[grey][[{Key(i)}]] {s.Title}[/]"));
+        var tabs = Tabs(false);
+        if (Lines.Visible(tabs) > _width - 4) tabs = Tabs(true);
         return new Panel(new Lines(
             $"[bold white on #012169] ELEXON CONSOLE [/]  UK [bold]{SettlementTime.ToLocal(now):HH:mm:ss}[/] {SettlementTime.ZoneAbbrev(now)}   " +
             $"settlement [bold]{d:yyyy-MM-dd}[/] period [bold]{p}[/]/{SettlementTime.PeriodsInDay(d)} ({Hm(start)}-{Hm(start.AddMinutes(30))})   [grey]{next}[/]\n{tabs}"))
@@ -64,9 +87,11 @@ public sealed class Host
         }));
         var tags = _store.Tags;
         string last = tags.Count == 0 ? "" : $"  last tag #{tags[^1].N} {tags[^1].LocalTime[11..16]}{(tags[^1].Note is { } n ? " " + Esc(n.Length > 40 ? n[..40] : n) : "")}";
+        var act = _alerts.Active;
+        string badge = act.Count == 0 ? "" : $"  [bold white on red] ALERT {Esc(act[0].Kind)}{(act.Count > 1 ? " +" + (act.Count - 1) : "")}: {Esc(act[0].Message.Length > 70 ? act[0].Message[..70] : act[0].Message)} [/]";
         string line = _tagBuf != null
             ? $"[bold yellow]TAG note (Enter = save, Esc = cancel):[/] {Esc(_tagBuf)}[blink]_[/]"
-            : $"[grey]q quit  r refresh  t tag  1-{_screens.Count - 1} screens  ? glossary[/]  tags: [bold]{tags.Count}[/]{last}  {_tagMsg}";
+            : $"[grey]q quit  r refresh  t tag  {(_goto ? "[bold yellow]g then s stack, p peak, b services, a alerts, r replay, c compare, h health, x high price[/][grey]" : _screens.Count - 1 > 10 ? "1-9 0 g+letter Tab screens" : $"1-{_screens.Count - 1} screens")}  ? glossary[/]  tags: [bold]{tags.Count}[/]{last}{(_tags.PendingCount > 0 ? $" [grey]({_tags.PendingCount} waiting for full data)[/]" : "")}  {_tagMsg}{badge}";
         return new Lines($"{dots}\n{line}\n");
     }
 
@@ -79,6 +104,7 @@ public sealed class Host
 
     public IRenderable Build(int w, int h, int screen)
     {
+        _width = w;
         if (w < MinW || h < MinH) return new Layout("root", TooSmall(w, h));
         var root = new Layout("root");
         root.SplitRows(new Layout("header", Header()).Size(4),
@@ -103,6 +129,7 @@ public sealed class Host
 
     public async Task RunLiveAsync()
     {
+        if (Offline) Select(Replay);
         using var cts = new CancellationTokenSource();
         _cts = cts;
         ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; Log.Info("Ctrl+C: quitting"); cts.Cancel(); };
@@ -113,7 +140,8 @@ public sealed class Host
         {
             while (!cts.IsCancellationRequested)
             {
-                foreach (var f in _all)
+                if (!Offline) _ = _tags.RunDueAsync(DateTime.UtcNow, cts.Token);
+                if (!Offline) foreach (var f in _all)
                     if (!f.Busy && f.NextDue <= DateTime.UtcNow && (f.Gate?.Invoke() ?? true)) _ = f.RunAsync(cts.Token);
                 try { await Task.Delay(250, cts.Token); } catch (OperationCanceledException) { }
             }
@@ -142,6 +170,8 @@ public sealed class Host
                             var (w, h) = Size();
                             if ((w, h) != (w0, h0)) { if (++changed >= 4) { Log.Info($"size change {w0}x{h0} -> {w}x{h}"); return; } }
                             else changed = 0;
+                            if (tick % 40 == 0 && !Offline) { _alerts.Live = true; _alerts.Evaluate(_feeds, DateTime.UtcNow); }
+                            if (tick % 40 == 0 && !Offline && HistoryEverySec > 0 && (DateTime.UtcNow - _lastHist).TotalSeconds >= HistoryEverySec && _history.Record(_feeds, DateTime.UtcNow, _alerts.Active.Count)) _lastHist = DateTime.UtcNow;
                             if (tick++ % 5 == 0 || firstFrame)
                             {
                                 ctx.UpdateTarget(Build(w0, h0, _cur));
@@ -172,7 +202,9 @@ public sealed class Host
             if (k.Key == ConsoleKey.Enter)
             {
                 var t = _store.AddTag(DateTime.UtcNow, _tagBuf, _opt.BeforeMin, _opt.AfterMin, SettlementTime.ToLocal, SettlementTime.At);
-                _tagMsg = $"[green]tagged #{t.N}[/]"; _tagBuf = null; Log.Info($"tag {t.N} saved");
+                var saved = _tags.OnTag(t, _feeds, _history);
+                _tagMsg = $"[green]tagged #{t.N}[/]" + (saved == null ? "" : _tags.Download ? $" [grey]data so far saved, full data follows at {SettlementTime.ToLocal(DateTime.Parse(t.WindowToUtc, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal).AddMinutes(3)):HH:mm}[/]" : " [grey]data so far saved[/]");
+                _tagBuf = null; Log.Info($"tag {t.N} saved");
             }
             else if (k.Key == ConsoleKey.Escape) { _tagBuf = null; _tagMsg = ""; }
             else if (k.Key == ConsoleKey.Backspace && _tagBuf.Length > 0) _tagBuf = _tagBuf[..^1];
@@ -182,11 +214,22 @@ public sealed class Host
         var scr = _screens[_cur];
         if (scr.Capturing) { scr.Key(k); return false; }
         if (k.Key == ConsoleKey.Escape && !scr.InDetail) { Quit("Esc"); return true; }
+        if (k.Key == ConsoleKey.Tab) { int n = _screens.Count - 1; _cur = (_cur + ((k.Modifiers & ConsoleModifiers.Shift) != 0 ? n - 1 : 1)) % n; _goto = false; return false; }
+        if (k.Key == ConsoleKey.Escape) _goto = false;
         if (k.Key != ConsoleKey.Escape)
         {
             char c = char.ToLowerInvariant(k.KeyChar);
+            if (_goto)
+            {
+                _goto = false;
+                int gi = Array.IndexOf(ScreenKeys, "g" + c);
+                if (gi >= 0 && gi < _screens.Count - 1) { _cur = gi; Log.Info($"screen -> g{c} {_screens[_cur].Title}"); }
+                return false;
+            }
             if (c == '?') { _cur = _screens.Count - 1; Log.Info("screen -> glossary"); return false; }
-            if (c >= '1' && c < '1' + _screens.Count - 1) { _cur = c - '1'; Log.Info($"screen -> {_cur + 1} {_screens[_cur].Title}"); return false; }
+            int di = c == '0' ? 9 : c >= '1' && c <= '9' ? c - '1' : -1;
+            if (di >= 0 && di < _screens.Count - 1) { _cur = di; Log.Info($"screen -> {_cur + 1} {_screens[_cur].Title}"); return false; }
+            if (c == 'g' && _screens.Count - 1 > 10) { _goto = true; return false; }
             switch (c)
             {
                 case 'q': Quit("q"); return true;
@@ -195,22 +238,32 @@ public sealed class Host
             }
         }
         scr.Key(k);
+        if (_feeds.RequestedUnit is { } ru) { _feeds.RequestedUnit = null; Assets.OpenUnit(ru); _cur = 1; }
         return false;
     }
 
     // ---- one-shot ---------------------------------------------------------------------------------------------
+    /// <summary>Smoke test of tagging: with --once, --tag-now "note" tags the moment after the fetch and writes the snapshot files.</summary>
+    public string? TagNowNote { get; set; }
+
     public async Task<int> RunOnceAsync(int screen, int width = 240, int height = 65)
     {
         if (Console.IsOutputRedirected) { AnsiConsole.Profile.Width = width; AnsiConsole.Profile.Height = height; }
         _cur = screen;
-        var gated = _all.Where(f => f.Gate != null && f.Gate()).ToList();
-        await Task.WhenAll(_feeds.All.Where(f => f != _feeds.Acc).Concat(gated).Select(f => f.RunAsync(CancellationToken.None)));
-        await _feeds.Acc.RunAsync(CancellationToken.None);
+        var gated = Offline ? new List<Feed>() : _all.Where(f => f.Gate != null && f.Gate()).ToList();
+        if (!Offline) await Task.WhenAll(_feeds.All.Where(f => f != _feeds.Acc && f != _feeds.HighPrice).Concat(gated).Select(f => f.RunAsync(CancellationToken.None)));
+        if (!Offline) { await _feeds.Acc.RunAsync(CancellationToken.None); await _feeds.HighPrice.RunAsync(CancellationToken.None); }
         await _screens[screen].PrepareAsync(CancellationToken.None);
         _store.Flush(true);
+        if (!Offline) { _alerts.Evaluate(_feeds, DateTime.UtcNow); if (HistoryEverySec > 0) _history.Record(_feeds, DateTime.UtcNow, _alerts.Active.Count); }
         AnsiConsole.Write(Build(AnsiConsole.Profile.Width, AnsiConsole.Profile.Height, screen));
+        if (TagNowNote != null)
+        {
+            var t = _store.AddTag(DateTime.UtcNow, TagNowNote, _opt.BeforeMin, _opt.AfterMin, SettlementTime.ToLocal, SettlementTime.At);
+            AnsiConsole.MarkupLine($"tag #{t.N} saved, data so far in {Esc(_tags.OnTag(t, _feeds, _history) ?? "(failed)")}");
+        }
         int bad = 0;
-        foreach (var f in _feeds.All.Concat(gated))
+        foreach (var f in Offline ? Array.Empty<Feed>() : _feeds.All.Concat(gated))
         {
             AnsiConsole.MarkupLine(f.Error == null ? $"[green]OK[/]   {Esc(f.Name)} ({Esc(f.Source)}) newest {(f.Newest is { } n ? Esc(n.ToString("u")) : "-")}"
                                                     : $"[red]FAIL[/] {Esc(f.Name)} ({Esc(f.Source)}): {Esc(f.Error)}");

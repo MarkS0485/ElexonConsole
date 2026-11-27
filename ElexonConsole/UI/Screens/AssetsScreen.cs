@@ -10,14 +10,14 @@ namespace ElexonConsole.UI.Screens;
 public sealed record AssetNow(IReadOnlyDictionary<string, Physical> Pn, IReadOnlyDictionary<string, Notification> Mels,
     IReadOnlyDictionary<string, Notification> Mils, int Period, DateTime PnAsOf, DateTime? NotifAsOf);
 
-public sealed record UnitDetail(Physical[] Pn, Bod[] Bod, Notification[] Mels, Notification[] Mils, DateTime FetchedUtc);
+public sealed record UnitDetail(Physical[] Pn, Bod[] Bod, Notification[] Mels, Notification[] Mils, DateTime FetchedUtc, Cashflow[] Offers, Cashflow[] Bids, string? CashNote);
 
 /// <summary>Screen 2: generation BM units from Elexon reference data, with current PN/MEL/MIL; Enter opens a unit.</summary>
 public sealed class AssetsScreen : IScreen
 {
     readonly Feeds _f; readonly OnDemand _od = new();
     public Feed<AssetNow> Assets { get; }
-    int _cursor, _offset, _fuelIx; string _search = ""; string? _typing; string? _detail;
+    int _cursor, _offset, _fuelIx; string _search = ""; string? _typing; string? _detail; bool _typingOpen;
     Boalf[]? _accRef; Dictionary<string, int> _accCount = new();
     string[] _fuels = Array.Empty<string>();
 
@@ -64,6 +64,7 @@ public sealed class AssetsScreen : IScreen
 
     public Task PrepareAsync(CancellationToken ct) => DetailUnitForOnce is { } u ? _od.WaitAsync($"det:{u}", c => LoadDetail(u)) : Task.CompletedTask;
     public string? DetailUnitForOnce { get; set; }
+    public void OpenUnit(string unit) { _detail = unit; _typing = null; }
     public void OpenForOnce(string unit) { _detail = unit; DetailUnitForOnce = unit; }
 
     // ---- data ---------------------------------------------------------------------------------------------------
@@ -95,8 +96,9 @@ public sealed class AssetsScreen : IScreen
     {
         if (_typing != null)
         {
-            if (k.Key == ConsoleKey.Enter) { _search = _typing; _typing = null; _cursor = 0; _offset = 0; }
-            else if (k.Key == ConsoleKey.Escape) _typing = null;
+            if (k.Key == ConsoleKey.Enter && _typingOpen) { var id = _typing.Trim(); _typing = null; _typingOpen = false; if (id.Length > 0) _detail = _f.RefBmus.FirstOrDefault(b => string.Equals(b.ElexonBmUnit, id, StringComparison.OrdinalIgnoreCase) || string.Equals(b.NationalGridBmUnit, id, StringComparison.OrdinalIgnoreCase))?.ElexonBmUnit ?? id; }
+            else if (k.Key == ConsoleKey.Enter) { _search = _typing; _typing = null; _cursor = 0; _offset = 0; }
+            else if (k.Key == ConsoleKey.Escape) { _typing = null; _typingOpen = false; }
             else if (k.Key == ConsoleKey.Backspace && _typing.Length > 0) _typing = _typing[..^1];
             else if (!char.IsControl(k.KeyChar) && _typing.Length < 40) _typing += k.KeyChar;
             return;
@@ -107,6 +109,7 @@ public sealed class AssetsScreen : IScreen
         {
             case 'f': _fuelIx = (_fuelIx + 1) % _fuels.Length; _cursor = _offset = 0; return;
             case '/': _typing = ""; return;
+            case 'u': _typing = ""; _typingOpen = true; return;
             case 'c': _search = ""; _fuelIx = 0; _cursor = _offset = 0; return;
         }
         if (k.Key == ConsoleKey.Enter && list.Count > 0) { _detail = list[Math.Min(_cursor, list.Count - 1)].ElexonBmUnit; return; }
@@ -135,7 +138,7 @@ public sealed class AssetsScreen : IScreen
         string sub = $"Unit list: Elexon reference data (generating units) · " +
                      (a == null ? "planned output and limits loading..." : $"planned output for half-hour {a.Period} as of {Hms(a.PnAsOf)}; export/import limits in force now, as of {(a.NotifAsOf is { } na ? Hms(na) : "-")} · actions accepted today") +
                      (Assets.Error != null ? $" · ERROR {Assets.Error}" : "");
-        string filter = $"fuel [bold]{Esc(_fuels.Length == 0 ? "ALL" : _fuels[_fuelIx])}[/] (f)   search [bold]{Esc(_typing ?? _search)}{(_typing != null ? "_" : "")}[/] (/)   clear (c)   {list.Count} units   Enter = open a unit   arrows/PgUp/PgDn move";
+        string filter = $"fuel [bold]{Esc(_fuels.Length == 0 ? "ALL" : _fuels[_fuelIx])}[/] (f)   search [bold]{Esc(_typing ?? _search)}{(_typing != null ? "_" : "")}[/] (/)   open any unit by id (u{(_typingOpen ? ": typing id" : "")})   clear (c)   {list.Count} units   Enter = open a unit   arrows/PgUp/PgDn move";
         return Box("Generators", sub, new Rows(new Lines(filter), t), Assets.Error != null);
     }
 
@@ -148,6 +151,11 @@ public sealed class AssetsScreen : IScreen
         var bod = _f.Api.BodAsync(unit, ps, ps.AddMinutes(29), CancellationToken.None);
         var mel = _f.Api.NotificationsForUnitAsync(true, unit, now.AddMinutes(-30), now.AddMinutes(29), CancellationToken.None);
         var mil = _f.Api.NotificationsForUnitAsync(false, unit, now.AddMinutes(-30), now.AddMinutes(29), CancellationToken.None);
+        var cfo = _f.Api.CashflowsForUnitAsync(d, unit, true, CancellationToken.None);
+        var cfb = _f.Api.CashflowsForUnitAsync(d, unit, false, CancellationToken.None);
+        string? cashNote = null; Cashflow[] cOff = Array.Empty<Cashflow>(), cBid = Array.Empty<Cashflow>();
+        try { await Task.WhenAll(cfo, cfb); cOff = cfo.Result.Select(r => r.V).ToArray(); cBid = cfb.Result.Select(r => r.V).ToArray(); foreach (var r in cfo.Result.Concat(cfb.Result)) _f.Store.IsNew("CASHFLOW", r.Raw, now); }
+        catch (Exception e) { cashNote = e.Message; }
         await Task.WhenAll(pn, bod, mel, mil);
         foreach (var r in pn.Result) _f.Store.IsNew("PN", r.Raw, now);
         foreach (var r in bod.Result) _f.Store.IsNew("BOD", r.Raw, now);
@@ -155,7 +163,7 @@ public sealed class AssetsScreen : IScreen
         foreach (var r in mil.Result) _f.Store.IsNew("MILS", r.Raw, now);
         _f.Store.Flush();
         return new UnitDetail(pn.Result.Select(r => r.V).OrderBy(v => v.TimeFrom).ToArray(), bod.Result.Select(r => r.V).ToArray(),
-            mel.Result.Select(r => r.V).ToArray(), mil.Result.Select(r => r.V).ToArray(), now);
+            mel.Result.Select(r => r.V).ToArray(), mil.Result.Select(r => r.V).ToArray(), now, cOff, cBid, cashNote);
     }
 
     IRenderable RenderDetail(int w, int h, string unit)
@@ -172,8 +180,8 @@ public sealed class AssetsScreen : IScreen
             int sw = Math.Max(20, w - 12);
             // PN trace: the published level at the start of each profile segment, in time order (no resampling)
             var pnv = det.Pn.Select(x => x.LevelFrom).ToList();
-            parts.Add(new Lines($"[bold]Planned output today[/] [grey]({det.Pn.Length} published steps; lowest {(pnv.Count > 0 ? N0(pnv.Min()) : "-")}, highest {(pnv.Count > 0 ? N0(pnv.Max()) : "-")} MW)[/]"));
-            var pnPts = det.Pn.Select(x => new Chart.Pt((x.TimeFrom - mid).TotalMinutes, x.LevelFrom)).ToList();
+            parts.Add(new Lines($"[bold]Planned output today (FPN)[/] [grey]({det.Pn.Length} published steps; lowest {(pnv.Count > 0 ? N0(pnv.Min()) : "-")}, highest {(pnv.Count > 0 ? N0(pnv.Max()) : "-")} MW)[/]"));
+            var pnPts = det.Pn.Select(x => new ChartPt((x.TimeFrom - mid).TotalMinutes, x.LevelFrom)).ToList();
             parts.Add(new Lines(string.Join("\n", Chart.Plot("Planned output", "MW at the start of each published step", pnPts, 0, 1440, sw, 4, x => N0(x), Chart.TimeTicks(mid, mid.AddDays(1), sw), _ => "deepskyblue1"))));
             var bod = det.Bod.Where(x => x.SettlementPeriod == p).OrderBy(x => x.PairId).ToList();
             var bt = NewTable("Price pair", "Level from MW", "Level to MW", "Bid (turn down) £/MWh", "Offer (turn up) £/MWh");
@@ -182,6 +190,18 @@ public sealed class AssetsScreen : IScreen
             if (bod.Count > 0) parts.Add(bt);
             string notif(Notification[] ns) { var n = ns.Where(x => x.TimeFrom <= now && now < x.TimeTo).OrderByDescending(x => x.NotificationTime).ThenByDescending(x => x.NotificationSequence).FirstOrDefault(); return n == null ? "-" : $"{N0(n.LevelFrom)}>{N0(n.LevelTo)} MW (notified {Hms(n.NotificationTime)})"; }
             parts.Add(new Lines($"[bold]Max export limit[/] {notif(det.Mels)}    [bold]Max import limit[/] {notif(det.Mils)}    [grey]fetched {Hms(det.FetchedUtc)}[/]"));
+            // indicative cashflow today (EBOCF): one row per half-hour with a value; sign as published
+            var cf = new SortedDictionary<int, (double O, double B)>();
+            foreach (var c in det.Offers) cf[c.SettlementPeriod] = (cf.GetValueOrDefault(c.SettlementPeriod).O + c.TotalCashflow, cf.GetValueOrDefault(c.SettlementPeriod).B);
+            foreach (var c in det.Bids) cf[c.SettlementPeriod] = (cf.GetValueOrDefault(c.SettlementPeriod).O, cf.GetValueOrDefault(c.SettlementPeriod).B + c.TotalCashflow);
+            double tO = cf.Values.Sum(v => v.O), tB = cf.Values.Sum(v => v.B);
+            parts.Add(new Lines($"[bold]Indicative cashflow today[/] [grey](EBOCF, as published){(det.CashNote != null ? " ERROR " + Esc(det.CashNote) : "")}[/]  offers {Gbp(tO, 0)}   bids {Gbp(tB, 0)}   [bold]net {Gbp(tO + tB, 0)}[/]" + (cf.Count == 0 ? "  [grey]none published[/]" : "")));
+            if (cf.Count > 0)
+            {
+                var ct2 = NewTable("Half-hour", "Starts", "Offers £", "Bids £", "Net £");
+                foreach (var kv in cf.Reverse().Take(Math.Clamp(h - 40, 3, 8))) ct2.AddRow(kv.Key.ToString(), Hm(SettlementTime.PeriodStartUtc(d, kv.Key)), Gbp(kv.Value.O), Gbp(kv.Value.B), Gbp(kv.Value.O + kv.Value.B));
+                parts.Add(ct2);
+            }
         }
         // acceptances today with direction
         var net = new Dictionary<long, double>(); var volRows = new List<(int P, double O, double B)>();
@@ -207,6 +227,6 @@ public sealed class AssetsScreen : IScreen
         foreach (var r in volRows.TakeLast(room)) vt.AddRow(r.P.ToString(), F(r.O, 1), F(r.B, 1));
         parts.Add(new Lines("[bold]Settled volume today[/] [grey](half-hours with volume)[/]"));
         parts.Add(volRows.Count == 0 ? new Lines("[grey]none published[/]") : vt);
-        return Box("Unit detail", "this unit's data is fetched when opened and cached for 60 s · source: Elexon PN, BOD, MELS, MILS; actions accepted (BOALF) and settled volume (BOAV) from the live feeds", new Rows(parts), err != null);
+        return Box("Unit detail", "this unit's data is fetched when opened and cached for 60 s · source: Elexon PN (final physical notification), BOD, MELS, MILS, EBOCF cashflows; actions accepted (BOALF) and settled volume (BOAV) from the live feeds", new Rows(parts), err != null);
     }
 }

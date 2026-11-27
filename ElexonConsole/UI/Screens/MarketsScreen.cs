@@ -53,9 +53,9 @@ public sealed class MarketsScreen : IScreen
         int cw = side ? Math.Min(w / 2 - 4, 110) : w - 6; int ch = side ? Math.Clamp((h - 8) / 3 - 4, 3, 8) : 4;
         var ticks = Chart.PeriodTicks(date, periods, cw);
         var charts = new List<string>();
-        var sell = prBy.Values.Select(x => new Chart.Pt(x.SettlementPeriod, x.SystemSellPrice)).ToList();
-        var mids = midBy.Select(kv => (P: kv.Key, V: kv.Value.Where(m => m.Volume > 0).Select(m => m.Price).DefaultIfEmpty(double.NaN).Max())).Where(x => !double.IsNaN(x.V)).Select(x => new Chart.Pt(x.P, x.V)).ToList();
-        var niv = prBy.Values.Select(x => new Chart.Pt(x.SettlementPeriod, x.NetImbalanceVolume)).ToList();
+        var sell = prBy.Values.Select(x => new ChartPt(x.SettlementPeriod, x.SystemSellPrice)).ToList();
+        var mids = midBy.Select(kv => (P: kv.Key, V: kv.Value.Where(m => m.Volume > 0).Select(m => m.Price).DefaultIfEmpty(double.NaN).Max())).Where(x => !double.IsNaN(x.V)).Select(x => new ChartPt(x.P, x.V)).ToList();
+        var niv = prBy.Values.Select(x => new ChartPt(x.SettlementPeriod, x.NetImbalanceVolume)).ToList();
         charts.AddRange(Chart.Plot("System sell price", "£/MWh", sell, 1, periods + 1, cw, ch, x => Gbp(x, 0), ticks, _ => "yellow", null, null, 1, "by half-hour"));
         charts.AddRange(Chart.Plot("Market index price (highest provider with volume)", "£/MWh", mids, 1, periods + 1, cw, ch, x => Gbp(x, 0), ticks, _ => "deepskyblue1", null, null, 1, "by half-hour"));
         charts.AddRange(Chart.Plot("Net imbalance (NIV)", "MWh, below zero = system long", niv, 1, periods + 1, cw, ch, x => N0(x), ticks, v => v > 0 ? "red" : "green", null, null, 1, "by half-hour"));

@@ -18,7 +18,7 @@ public sealed class EconomicsScreen : IScreen
     CashData? _modelFor; Model? _model; int _modelKey;
 
     sealed record Item(string Label, string Source, double Total, int Periods);
-    sealed record Model(List<Item> Items, List<Chart.Pt> NetBm, List<Chart.Pt> CumPerMeter, List<Chart.Pt> PerMwh,
+    sealed record Model(List<Item> Items, List<ChartPt> NetBm, List<ChartPt> CumPerMeter, List<ChartPt> PerMwh,
         List<(string Unit, string Name, string Fuel, double Cash)> Units, List<(string Unit, int Period, double Cash)> Singles, int Cur, double DemandMwh);
 
     public EconomicsScreen(Feeds f, double meters)
@@ -114,15 +114,15 @@ public sealed class EconomicsScreen : IScreen
             new("Net imbalance x system sell price", "system prices (arithmetic)", Total(niv, hasNiv), Count(hasNiv)),
             new("Demand x market index price", "MID x INDO x 0.5 h (arithmetic)", Total(wh, hasWh), Count(hasWh)),
         };
-        var netBm = new List<Chart.Pt>(); var cum = new List<Chart.Pt>(); var perMwh = new List<Chart.Pt>(); double run = 0; double dMwh = 0;
+        var netBm = new List<ChartPt>(); var cum = new List<ChartPt>(); var perMwh = new List<ChartPt>(); double run = 0; double dMwh = 0;
         for (int p = 1; p <= cur; p++)
         {
             if (demand.TryGetValue(p, out var dm)) dMwh += dm * 0.5;
             if (!has[p]) continue;
-            netBm.Add(new Chart.Pt(p, net[p]));
+            netBm.Add(new ChartPt(p, net[p]));
             run += net[p] + (hasDis[p] ? dis[p] : 0);
-            cum.Add(new Chart.Pt(p, run / _meters));
-            if (demand.TryGetValue(p, out var dem) && dem > 0) perMwh.Add(new Chart.Pt(p, (net[p] + (hasDis[p] ? dis[p] : 0)) / (dem * 0.5)));
+            cum.Add(new ChartPt(p, run / _meters));
+            if (demand.TryGetValue(p, out var dem) && dem > 0) perMwh.Add(new ChartPt(p, (net[p] + (hasDis[p] ? dis[p] : 0)) / (dem * 0.5)));
         }
         string Name(string u) => _f.BmuById.TryGetValue(u, out var b) ? (b.NationalGridBmUnit ?? u) : u;
         string Nm(string u) => _f.BmuById.TryGetValue(u, out var b) ? (b.BmUnitName ?? "") : "";

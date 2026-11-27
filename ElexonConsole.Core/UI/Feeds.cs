@@ -11,7 +11,12 @@ public sealed record PriceData(SystemPrice[] Rows);
 public sealed record WarnData(SysWarn[] Rows);
 public sealed record MarginData(Lolp[] Lolp, DailyMargin[] Daily, string? Note);
 public sealed record VolData(int Periods);
-public sealed record InertiaData(Chart.Pt[] Pts, DateTime Start, double Current, DateTime At, double Min, DateTime MinAt, double Max, DateTime MaxAt, double Avg);
+/// <summary>One acceptance with a priced side. Offer = more power. <c>Settled</c> is true when direction and volume come from BOAV, false when the direction is inferred from the level change.</summary>
+public sealed record HighAcc(DateTime Time, string Unit, int Period, long Number, bool Offer, bool Settled, double Price, double? VolumeMwh, string Key, IReadOnlyDictionary<int, PeriodVolume> ByPeriod);
+public sealed record HighPriceData(HighAcc[] Rows, DateOnly Date);
+/// <summary>All of today's complete FUELINST snapshots: publication-slot start time to MW by FUELINST code.</summary>
+public sealed record FuelDay(DateOnly Date, DateTime Midnight, IReadOnlyList<(DateTime T, IReadOnlyDictionary<string, double> Mw)> Snaps);
+public sealed record InertiaData(ChartPt[] Pts, DateTime Start, double Current, DateTime At, double Min, DateTime MinAt, double Max, DateTime MaxAt, double Avg);
 
 /// <summary>All data feeds. Each polls at roughly its publication cadence and fetches incrementally from the
 /// newest record seen, with an overlap; exact-text de-duplication decides what is "new" (and gets captured).</summary>
@@ -29,13 +34,20 @@ public sealed class Feeds
     public Feed<InertiaData> InertiaEst { get; }
     public Feed<WarnData> Warn { get; }
     public Feed<MarginData> Margin { get; }
+    public Feed<HealthResult> Health { get; }
+    public Feed<HighPriceData> HighPrice { get; }
     public IReadOnlyList<Feed> All { get; }
+    /// <summary>Today's FUELINST snapshots, kept by the inertia feed (no extra request).</summary>
+    public FuelDay? FuelToday => _fuelToday;
+    volatile FuelDay? _fuelToday;
 
     // shared state
     readonly Dictionary<string, Bmu> _bmus = new();
     volatile Bmu[] _refBmus = Array.Empty<Bmu>();
     volatile Boalf[] _accRows = Array.Empty<Boalf>();
     public IElexonApi Api => _api;
+    /// <summary>Set by a screen to ask the host to open a BM unit in the Generators screen.</summary>
+    public string? RequestedUnit { get; set; }
     public Store Store => _store;
     /// <summary>Full BM unit reference list (Elexon reference data), loaded with the acceptance feed.</summary>
     public IReadOnlyList<Bmu> RefBmus => _refBmus;
@@ -49,8 +61,8 @@ public sealed class Feeds
     {
         _api = api; _store = store;
         Freq = MakeFreq(); Acc = MakeAcc(); Vol = MakeVol(); Fuel = MakeFuel();
-        Demand = MakeDemand(); Price = MakePrice(); InertiaEst = MakeInertia(); Warn = MakeWarn(); Margin = MakeMargin();
-        All = new Feed[] { Freq, Acc, Vol, Fuel, Demand, Price, Warn, Margin, InertiaEst };
+        Demand = MakeDemand(); Price = MakePrice(); InertiaEst = MakeInertia(); Warn = MakeWarn(); Margin = MakeMargin(); Health = MakeHealth(); HighPrice = MakeHighPrice();
+        All = new Feed[] { Freq, Acc, Vol, Fuel, Demand, Price, Warn, Margin, InertiaEst, Health, HighPrice };
     }
 
     static void Mark(Feed f, int newCount, DateTime? newest)
@@ -241,11 +253,89 @@ public sealed class Feeds
             _store.Flush();
             var groups = rows.GroupBy(kv => kv.Key.Item1).Where(g => g.Count() >= 10).OrderBy(g => g.Key).ToList();
             if (groups.Count == 0) throw new InvalidOperationException("no FUELINST rows today");
+            _fuelToday = new FuelDay(d, midnight, groups.Select(g => (g.Key, (IReadOnlyDictionary<string, double>)g.ToDictionary(kv => kv.Key.Item2, kv => kv.Value))).ToList());
             var pts = groups.Select(g => (T: g.Key, V: Inertia.Estimate(g.Select(kv => (kv.Key.Item2, kv.Value))))).ToList();
             var mn = pts.MinBy(p => p.V); var mx = pts.MaxBy(p => p.V); var last = pts[^1];
             Mark(self, added, last.T);
-            return (new InertiaData(pts.Select(p => new Chart.Pt((p.T - midnight).TotalMinutes, p.V)).ToArray(), midnight, last.V, last.T, mn.V, mn.T, mx.V, mx.T, pts.Average(p => p.V)), (DateTime?)last.T);
+            return (new InertiaData(pts.Select(p => new ChartPt((p.T - midnight).TotalMinutes, p.V)).ToArray(), midnight, last.V, last.T, mn.V, mn.T, mx.V, mx.T, pts.Average(p => p.V)), (DateTime?)last.T);
         }) { Name = "Inertia", Source = "FUELINST (estimate)", Every = TimeSpan.FromSeconds(60) };
+    }
+
+    // ---- API health: 60 s, one request, never retried (a 429 or 503 is the answer, not an error) ---------------------
+    Feed<HealthResult> MakeHealth()
+    {
+        Feed<HealthResult> self = null!;
+        return self = new Feed<HealthResult>(async ct =>
+        {
+            var r = await _api.HealthAsync(ct);
+            self.Newest = r.CheckedUtc; self.LastNewAt = r.CheckedUtc;
+            return (r, (DateTime?)r.CheckedUtc);
+        }) { Name = "API health", Source = "health", Every = TimeSpan.FromSeconds(60) };
+    }
+
+    // ---- Acceptance prices (settlement acceptances endpoint): 30 s; whole day on the first run, then the latest two periods -------
+    /// <summary>Prices at or above this size are kept; the screen filters by the live threshold (set from the alert configuration).</summary>
+    public double HighPriceFloor { get; set; } = 100;
+
+    Feed<HighPriceData> MakeHighPrice()
+    {
+        var byPeriod = new Dictionary<int, AcceptancePrice[]>(); DateOnly day = default; Feed<HighPriceData> self = null!;
+        return self = new Feed<HighPriceData>(async ct =>
+        {
+            var now = Now; var (d, cur) = SettlementTime.At(now);
+            if (d != day) { byPeriod.Clear(); day = d; }
+            var todo = Enumerable.Range(1, cur).Where(p => !byPeriod.ContainsKey(p) || p >= cur - 1).ToList();
+            using var gate = new SemaphoreSlim(4); int added = 0;
+            var tasks = todo.Select(async p => { await gate.WaitAsync(ct); try { return (p, rows: await _api.AcceptancePricesAsync(d, p, ct)); } finally { gate.Release(); } }).ToList();
+            foreach (var (p, rows) in await Task.WhenAll(tasks))
+            {
+                foreach (var r in rows) if (_store.IsNew("ACCPRICE", r.Raw, now)) added++;
+                byPeriod[p] = rows.Select(r => r.V).ToArray();
+            }
+            _store.Flush();
+            // direction and volume: settled BOAV when published, otherwise the level change of the acceptance's BOALF rows
+            var levels = _accRows.GroupBy(r => (r.Unit, r.AcceptanceNumber)).ToDictionary(g => g.Key, g => { var o = g.OrderBy(r => r.TimeFrom).ToList(); return o[^1].LevelTo - o[0].LevelFrom; });
+            // settled BOAV per (unit, acceptance, period); offers are positive, bids negative
+            var vol = new Dictionary<(string, long), Dictionary<int, double>>();
+            foreach (var (offers, bids) in _boav.Values)
+                foreach (var b in offers.Concat(bids).Where(b => b.BmUnit != null))
+                {
+                    if (!vol.TryGetValue((b.BmUnit!, b.AcceptanceId), out var per)) vol[(b.BmUnit!, b.AcceptanceId)] = per = new();
+                    per[b.SettlementPeriod] = per.GetValueOrDefault(b.SettlementPeriod) + b.TotalVolumeAccepted;
+                }
+            var segs = _accRows.GroupBy(r => (r.Unit, r.AcceptanceNumber)).ToDictionary(g => g.Key, g => g.Select(r => (r.TimeFrom, r.TimeTo, r.LevelFrom, r.LevelTo)).ToList());
+            var res = new List<HighAcc>();
+            foreach (var g in byPeriod.Values.SelectMany(x => x).GroupBy(r => (r.Unit, r.AcceptanceNumber)))
+            {
+                var first = g.OrderBy(r => r.SettlementPeriod).First();
+                double offerP = g.Where(r => r.OfferPrice != null).Select(r => r.OfferPrice!.Value).DefaultIfEmpty(double.NaN).Max();
+                double bidP = g.Where(r => r.BidPrice != null).Select(r => r.BidPrice!.Value).OrderByDescending(Math.Abs).DefaultIfEmpty(double.NaN).First();
+                vol.TryGetValue((g.Key.Unit, g.Key.AcceptanceNumber), out var perP);
+                double net = perP?.Values.Sum() ?? 0; bool settled = perP != null && Math.Abs(net) > 1e-6;
+                bool offer;
+                if (settled) offer = net > 0;
+                else if (levels.TryGetValue((g.Key.Unit, g.Key.AcceptanceNumber), out var dl) && Math.Abs(dl) > 0) offer = dl > 0;
+                else continue;   // direction unknown until BOALF levels or BOAV arrive: not flagged on a guess
+                double price = offer ? offerP : bidP;
+                if (double.IsNaN(price) || Math.Abs(price) < HighPriceFloor) continue;
+                // per period volume: settled where BOAV has it, else the BOALF estimate
+                var by = new Dictionary<int, PeriodVolume>();
+                if (segs.TryGetValue((g.Key.Unit, g.Key.AcceptanceNumber), out var sg) && sg.Count > 0)
+                {
+                    int p0 = SettlementTime.At(sg.Min(x => x.TimeFrom)).Period, p1 = SettlementTime.At(sg.Max(x => x.TimeTo).AddSeconds(-1)).Period;
+                    for (int p = Math.Max(1, p0); p <= Math.Min(p1, Math.Max(p0, cur)) && p <= p0 + 6; p++)
+                    {
+                        if (perP != null && perP.TryGetValue(p, out var sv)) by[p] = new PeriodVolume(Math.Abs(sv), true);
+                        else { var ps = SettlementTime.PeriodStartUtc(d, p); by[p] = new PeriodVolume(Math.Abs(HighPriceMath.EstimateMwh(sg, ps, ps.AddMinutes(30))), false); }
+                    }
+                }
+                if (perP != null) foreach (var (p, sv) in perP) if (!by.ContainsKey(p) || !by[p].Settled) by[p] = new PeriodVolume(Math.Abs(sv), true);
+                res.Add(new HighAcc(first.AcceptanceTime, g.Key.Unit, first.SettlementPeriod, g.Key.AcceptanceNumber, offer, settled && by.Values.All(v => v.Settled), price,
+                    by.Count == 0 ? null : by.Values.Sum(v => v.Mwh), $"{d:yyyy-MM-dd}|{g.Key.Unit}|{g.Key.AcceptanceNumber}", by));
+            }
+            Mark(self, added, res.Count == 0 ? null : res.Max(r => r.Time));
+            return (new HighPriceData(res.OrderByDescending(r => r.Time).ToArray(), d), (DateTime?)now);
+        }) { Name = "Acceptance prices", Source = "settlement acceptances", Every = TimeSpan.FromSeconds(30) };
     }
 
     // ---- SYSWARN: 30 s -----------------------------------------------------------------------------------

@@ -1,3 +1,5 @@
 <Solution>
+  <Project Path="ElexonConsole.Core/ElexonConsole.Core.csproj" />
   <Project Path="ElexonConsole/ElexonConsole.csproj" />
+  <Project Path="ElexonConsole.Gui/ElexonConsole.Gui.csproj" />
 </Solution>

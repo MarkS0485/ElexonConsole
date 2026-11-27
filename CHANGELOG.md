@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Desktop app design pass: one type scale and one spacing scale used by every page, every page fills the window (tables scroll inside their card), one table style with right-aligned monospace figures, thin ticked GridSim-style dials, charts without a second inner frame, Fluent controls restyled to the dark theme with a cyan accent, loading and error text inside the cards, and `--smoke --shots` renders all 22 pages and fails on text off the type scale.
+- The console High price screen now uses the shared report code in the core library; its output is unchanged.
+- The API client, feeds, history, alerts, beep queue and calculations now live in a shared `ElexonConsole.Core` library (BCL only); the console app keeps the rendering and input and behaves as before.
+
+### Added
+- Financials: a FINANCIALS tab in the desktop app and screen 20 (`gf`) in the console (glossary moves to 21): balancing spend today so far (indicative EBOCF offers + bids + DISBSAD) against yesterday, the 7-day average and the month, an end-of-day ESTIMATE with a range from a historical profile, cumulative and per-half-hour charts, hourly system-price candles with accepted volume, a watchlist of units, fuel aggregates, and the Per meter day totals (shared code). Earlier days are backfilled gently and cached in `fin/`.
+- Batteries (BESS): a BESS tab in the desktop app and screen 19 (`ge`) in the console (glossary moves to 20) showing battery units charging and discharging now, the fleet's scheduled MW through the day, MWh in and out, and an estimated state of charge per unit and for the fleet with its feasible range. Units are found by a documented rule with include/exclude lists and assumptions in `bess.json`; MW are scheduled (PN with accepted BOALF levels), not metered; the day is written to `bess/` CSVs.
+- Desktop smoke screenshots no longer exhaust native memory: each rendered bitmap is disposed straight away.
+- Desktop app `ElexonConsole.Gui` (Avalonia) with a left page list, status footer and alert badge, with a page for every console screen (22 pages in five tab groups, Market landing page) plus tagging with the same snapshot CSVs and export, styled after the GridSim Avalonia app; charts and dials are drawn with Avalonia's own primitives and the beep settings are shared with the console app through alerts.json.
+- High price screen: a shorter table, running totals for the day and the current half-hour (MWh, cost, volume-weighted average, highest, units, offers against bids, top units, share of generation), two dials and a headline sentence; unit names fall back to lead party and fuel when the reference name is just the unit id; `--test-volume` for the smoke test.
+- High price screen (`gx`) and alert: acceptances priced at or above a threshold (default £500/MWh, `--high-price-threshold`) with a red badge, the station name and price, volume once settled, and a beep code of 2 beeps, a pause, then one beep per £500 (`--high-price-step`); each acceptance sounds once across restarts, beeps are queued off the display thread, and `--test-price <n>` shows the pattern as text.
+- Flows screen: net import or export per interconnector with signed flow bars, and a carbon intensity estimate from FUELINST with fixed per-fuel factors (labelled an estimate, not validated; factors and source documented in the README).
+- Forecasts screen: wind and solar actual (B1630) against the day-ahead forecast (B1440) and WINDFOR, with live error; national and transmission demand outturn against the first and latest NDF/TSDF forecast, with error.
+- Price stack screen: the settlement stack (ISPSTACK) for any half-hour, the actions that set the price marked, each linked to its BOALF acceptance, with Enter to open the unit.
+- Unit detail now shows indicative cashflows (EBOCF) alongside the planned output (PN), bid and offer prices (BOD), limits and acceptances, and any unit can be opened by id with `u`.
+- Peak screen: Triad and peak watch from the day-ahead and 14-day demand forecasts, the indicative peaks so far this season and the margin forecasts.
+- Services screen: QAS volumes, DISBSAD actions by service, unit dynamic parameters and ramp rates. Dynamic containment, regulation and response data are not in the Insights API and are not shown.
+- Alerts for frequency outside the band, new system warnings, price spikes, negative net imbalance and low margin, with terminal bell, log lines, a footer badge, an Alerts screen and configurable thresholds.
+- History and replay: one CSV snapshot a minute to `history/`, a Replay screen to scrub back through it, and `--offline` to browse it with no network.
+- A tag now also saves the frequency, balancing, price and generation data around it, completing it with the full export once the window has passed (`--no-tag-export` to skip the download).
+- Compare screen: today against yesterday or the same weekday last week for system price, national demand and wind.
+- Health screen and footer indicator: Elexon health endpoint status, request and rate-limit counts, and the age of the last fetch per feed.
+- Screens beyond the first ten are reached with `g` then a letter, and Tab and Shift+Tab cycle through all screens.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added

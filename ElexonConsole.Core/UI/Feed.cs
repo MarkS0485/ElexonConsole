@@ -15,6 +15,11 @@ public abstract class Feed
     /// <summary>Wall-clock time a not-previously-seen record last arrived.</summary>
     public DateTime? LastNewAt { get; set; }
     public bool HasData { get; protected set; }
+    /// <summary>Wall-clock time of the last successful fetch, the last attempt, and how many attempts have failed in total.</summary>
+    public DateTime? LastOkAt { get; protected set; }
+    public DateTime? LastAttemptAt { get; protected set; }
+    public int Failures { get; protected set; }
+    public int Runs { get; protected set; }
     /// <summary>When set, the scheduler only polls this feed while the gate returns true (screen-specific feeds).</summary>
     public Func<bool>? Gate { get; set; }
     public void RefreshNow() => NextDue = DateTime.MinValue;
@@ -31,18 +36,19 @@ public sealed class Feed<T> : Feed where T : class
 
     public override async Task RunAsync(CancellationToken ct)
     {
-        Busy = true; var sw = System.Diagnostics.Stopwatch.StartNew();
+        Busy = true; LastAttemptAt = DateTime.UtcNow; Runs++; var sw = System.Diagnostics.Stopwatch.StartNew();
         Log.Info($"feed {Source} start");
         try
         {
             var (d, asOf) = await _fetch(ct);
             Log.Info($"feed {Source} ok in {sw.ElapsedMilliseconds} ms");
-            _data = d; AsOf = asOf; HasData = true; Error = null;
+            _data = d; AsOf = asOf; HasData = true; Error = null; LastOkAt = DateTime.UtcNow;
             NextDue = DateTime.UtcNow + Every;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e)
         {
+            Failures++;
             Error = e.Message.Length > 80 ? e.Message[..80] : e.Message;
             Log.Info($"feed {Source} FAILED in {sw.ElapsedMilliseconds} ms: {e.Message}");
             NextDue = DateTime.UtcNow + (Every < TimeSpan.FromSeconds(15) ? Every : TimeSpan.FromSeconds(15));

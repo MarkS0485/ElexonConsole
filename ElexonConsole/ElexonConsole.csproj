@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\ElexonConsole.Core\ElexonConsole.Core.csproj" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
   </ItemGroup>
 

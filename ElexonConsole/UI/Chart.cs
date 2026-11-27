@@ -1,6 +1,8 @@
 using System.Text;
 using ElexonConsole.Metrics;
 
+using Pt = ElexonConsole.UI.ChartPt;
+
 namespace ElexonConsole.UI;
 
 /// <summary>One reusable chart helper: title, Y scale in a left gutter (max, mid, min with units), X ticks in a bottom row.
@@ -9,7 +11,6 @@ public static class Chart
 {
     const string Blocks = " ▁▂▃▄▅▆▇█";
 
-    public readonly record struct Pt(double X, double V);
     public readonly record struct Tick(double X, string Label);
 
     /// <param name="hold">How far a point's value extends along X (1 for a half-hour value drawn over its period, 0 for samples).</param>

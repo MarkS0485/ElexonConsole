@@ -73,9 +73,9 @@ public sealed class Panels
         bool dial = w >= 84 && h >= 12;
         int cw = dial ? w - 42 : w;
         var now = Now; var hourFrom = now.AddMinutes(-60);
-        var hourPts = d.Points.Where(p => p.MeasurementTime >= hourFrom).Select(p => new Chart.Pt((p.MeasurementTime - hourFrom).TotalMinutes, p.Frequency)).ToList();
+        var hourPts = d.Points.Where(p => p.MeasurementTime >= hourFrom).Select(p => new ChartPt((p.MeasurementTime - hourFrom).TotalMinutes, p.Frequency)).ToList();
         var midnight = SettlementTime.MidnightUtc(SettlementTime.LocalDate(now));
-        var dayPts = d.Points.Select(p => new Chart.Pt((p.MeasurementTime - midnight).TotalMinutes, p.Frequency)).ToList();
+        var dayPts = d.Points.Select(p => new ChartPt((p.MeasurementTime - midnight).TotalMinutes, p.Frequency)).ToList();
         // the 60 minute chart takes whatever height is left (about 10-14 rows at 240x65), eighth-block resolution
         bool dayChart = h >= 26;
         int rows = Math.Clamp(h - 1 - 1 - 1 - 3 - (dayChart ? 6 : 0), 3, 24);
@@ -148,7 +148,7 @@ public sealed class Panels
         lines.AddRange(Gauges.RangeBar("Activity, last hour", rate60, 0, Math.Max(d.PerMinute * 2, rate60 * 1.2), Math.Max(24, w - 4), v => F(v, 2) + "/min",
             v => C(dim, "deepskyblue1"), d.PerMinute, "today's average " + F(d.PerMinute, 2)));
         var date = SettlementTime.LocalDate(Now);
-        var pts = d.PerPeriod.Select((n, i) => new Chart.Pt(i + 1, n)).Where(p => p.X <= Math.Max(d.CurrentPeriod, 1)).ToList();
+        var pts = d.PerPeriod.Select((n, i) => new ChartPt(i + 1, n)).Where(p => p.X <= Math.Max(d.CurrentPeriod, 1)).ToList();
         int rows = Math.Clamp(h - 9, 3, 12);
         lines.AddRange(Chart.Plot("Actions accepted in each half-hour", "count", pts, 1, d.PerPeriod.Length + 1, Math.Max(40, w - 2), rows, x => N0(x),
             Chart.PeriodTicks(date, d.PerPeriod.Length, w), x => C(dim, "deepskyblue1"), 0, null, 1, "half-hour start time"));
@@ -190,7 +190,7 @@ public sealed class Panels
             lines.AddRange(Gauges.RangeBar($"Transmission demand, half-hour {last.SettlementPeriod} ({Hm(last.StartTime)})", vals[^1], vals.Min(), vals.Max(), pw, v => N0(v) + " MW", v => C(dim, "cyan"),
                 null, null));
             lines.Add($"[grey]national demand (INDO) {N0(last.InitialDemandOutturn ?? 0)} MW; bar runs from today's lowest to highest[/]");
-            if (plots) lines.AddRange(Chart.Plot("Transmission demand today", "MW", dem.Rows.Select(r => new Chart.Pt(r.SettlementPeriod, r.InitialTransmissionSystemDemandOutturn ?? 0)).ToList(), 1, 49, pw, 3, x => N0(x),
+            if (plots) lines.AddRange(Chart.Plot("Transmission demand today", "MW", dem.Rows.Select(r => new ChartPt(r.SettlementPeriod, r.InitialTransmissionSystemDemandOutturn ?? 0)).ToList(), 1, 49, pw, 3, x => N0(x),
                 Chart.PeriodTicks(date, 48, pw), _ => C(dim, "cyan"), null, null, 1));
         }
         if (pr == null) lines.AddRange(Loading(_f.Price));
@@ -199,7 +199,7 @@ public sealed class Panels
             bool dim = Dim(_f.Price); var last = pr.Rows[^1]; var sell = pr.Rows.Select(r => r.SystemSellPrice).ToList();
             lines.AddRange(Gauges.RangeBar($"System sell price, half-hour {last.SettlementPeriod} ({Hm(last.StartTime)})", last.SystemSellPrice, sell.Min(), sell.Max(), pw, v => GbpMwh(v), v => C(dim, "yellow")));
             lines.Add($"[grey]system buy price {GbpMwh(last.SystemBuyPrice)} · net imbalance (NIV)[/] [bold {C(dim, last.NetImbalanceVolume > 0 ? "red" : "green")}]{N0(last.NetImbalanceVolume)} MWh[/]");
-            if (plots) lines.AddRange(Chart.Plot("System sell price today", "£/MWh", pr.Rows.Select(r => new Chart.Pt(r.SettlementPeriod, r.SystemSellPrice)).ToList(), 1, 49, pw, 3, x => Gbp(x, 0),
+            if (plots) lines.AddRange(Chart.Plot("System sell price today", "£/MWh", pr.Rows.Select(r => new ChartPt(r.SettlementPeriod, r.SystemSellPrice)).ToList(), 1, 49, pw, 3, x => Gbp(x, 0),
                 Chart.PeriodTicks(date, 48, pw), _ => C(dim, "yellow"), null, null, 1));
         }
         return Frame("Demand and price", lines, _f.Demand, _f.Price);

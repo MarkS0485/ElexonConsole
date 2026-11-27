@@ -193,42 +193,7 @@ public sealed class GlossaryScreen : IScreen
         else if (k.Key == ConsoleKey.Home) _offset = 0;
     }
 
-    public static readonly (string Term, string Code, string Meaning)[] Terms =
-    {
-        ("Grid frequency", "FREQ", "How fast the GB grid is running. The target is 50 Hz; 49.8-50.2 Hz is the normal band and 49.5-50.5 Hz the statutory limits. Published every 15 seconds."),
-        ("Rate of change of frequency (RoCoF)", "worked out from FREQ", "How quickly frequency is moving, in Hz per second, from the change between two 15 second readings, so fast swings are averaged out."),
-        ("Balancing actions accepted", "BOALF", "Bid-offer acceptances: each time the system operator accepts a unit's offer or bid to keep supply and demand level."),
-        ("Settled volume", "BOAV", "The energy (MWh) each accepted action turned out to be once settled. Offers are positive, bids are negative. Published after the half-hour ends."),
-        ("Offer (more power)", "offer side of BOAV", "The unit is asked to generate more, or a user to use less."),
-        ("Bid (less power)", "bid side of BOAV", "The unit is asked to generate less, or a user to use more."),
-        ("System-operator action", "soFlag in BOALF", "An action taken for system reasons (for example a transmission constraint) rather than energy balance alone."),
-        ("Physical notification (planned output)", "PN", "The output level a unit has told the system operator it plans to run at."),
-        ("Max export limit", "MELS (MEL)", "The most a unit says it can export, as notified."),
-        ("Max import limit", "MILS (MIL)", "The most a unit says it can import (for storage or demand), as notified."),
-        ("Bid and offer prices", "BOD", "The prices a unit has submitted to be turned down (bid) or up (offer) in each half-hour."),
-        ("System sell / buy price", "DISEBSP (SSP, SBP)", "The prices used to settle the imbalance of parties who sold or bought too much or too little energy."),
-        ("Net imbalance (NIV)", "DISEBSP", "The net energy (MWh) the system operator had to add or remove in the half-hour. Positive means the system was short."),
-        ("Market index price", "MID", "Price and volume of short-term wholesale power trades, per data provider."),
-        ("Initial national demand", "INDO", "First published outturn of GB demand, including embedded generation estimates."),
-        ("Transmission system demand", "ITSDO", "First published outturn of demand on the transmission system."),
-        ("Generation by fuel", "FUELINST", "Instantaneous transmission-metered generation by fuel type and interconnector flow, every 5 minutes. Embedded solar and small wind are not included."),
-        ("Interconnector import / export", "FUELINST (INT...)", "Positive is power flowing into GB, negative is out of GB."),
-        ("Low-carbon share", "worked out from FUELINST", "Wind + nuclear + hydro + biomass as a share of GB generation. A simple sum; the fuel list is shown beside every gauge."),
-        ("Wind turned down (curtailment)", "BOAV bids + unit list", "Settled bid volume for units whose fuel type in Elexon's own unit list is wind. Volume only; no cost is shown."),
-        ("System warnings", "SYSWARN", "Notices from the system operator, such as margin notices and high-risk-of-demand-control warnings."),
-        ("Spare capacity margin", "LOLPDRM (derated margin)", "Forecast generation available above forecast demand, in MW, after allowing for expected unavailability."),
-        ("Loss-of-load probability", "LOLPDRM", "The published probability that demand could not be met in a half-hour."),
-        ("Daily margin forecast", "OCNMFD2", "Forecast margin for each day ahead."),
-        ("Unavailability messages", "REMIT", "Notices of planned or unplanned outages and limits on generation or transmission."),
-        ("Other balancing adjustments", "DISBSAD", "Balancing service adjustments that are not bid-offer acceptances: count, cost and volume per half-hour."),
-        ("Net price adjustments", "NETBSAD", "Net adjustments applied to the buy and sell prices."),
-        ("Transmission inertia (estimate)", "worked out from FUELINST", "Estimate (GridGlass method): for each spinning fuel, H x MW / 0.9 / 1000, added up, in GVA·s. H in seconds: nuclear 4.5, coal 4.0, gas CCGT 5.0, gas OCGT 3.0, biomass 4.0, hydro 3.0, pumped storage 3.0. Wind, oil, other and interconnectors count as 0. Negative output (pumping) is counted as 0."),
-        ("Indicative cashflow", "indicative cashflows (BOAV-style per unit)", "Elexon's indicative money for each unit's accepted offers or bids in a half-hour. The sign is as published."),
-        ("Per meter figures", "worked out", "A published total in pounds divided by the assumed number of household meters (set with --meters, default 27.0m). Projections are today's average x the number of days, not forecasts."),
-        ("Half-hour / settlement period", "settlementPeriod", "The day is split into 48 half-hours numbered from 1 at UK midnight (46 or 50 on clock-change days)."),
-        ("BM unit", "reference/bmunits", "A power station, battery, interconnector or demand site registered in the balancing mechanism. Fuel type comes from Elexon's own list."),
-        ("GSP group", "reference/bmunits", "One of the 14 grid supply point groups Elexon uses to divide Great Britain for settlement."),
-    };
+    public static readonly (string Term, string Code, string Meaning)[] Terms = Glossary.Terms;
 
     public IRenderable Render(int w, int h)
     {
