@@ -20,6 +20,8 @@
   <!-- Real API responses recorded for the chart tests (see Fixtures/fixtures.json); the GUI smoke reads them from this source folder. -->
   <ItemGroup>
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Two small hand-written OpenAPI documents for the spec diff tests (and the smoke's "API changes" page). -->
+    <None Include="SpecFixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

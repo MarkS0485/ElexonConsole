@@ -47,6 +47,12 @@ public sealed class AppModel
     public double Meters { get; } = 27_000_000;
     /// <summary>Set by the window: opens a BM unit on the unit page.</summary>
     public Action<string>? OpenUnit { get; set; }
+    /// <summary>The starred pages (favourites.json in the data folder), shown at the top of the Insights API list.</summary>
+    public Favourites Favs { get; set; }
+    /// <summary>Set by the window: opens a Mark's View page by its favourites key (<see cref="Favourites.MarksKey"/>).</summary>
+    public Action<string>? OpenMarks { get; set; }
+    /// <summary>Set by the window: the titles of Mark's View pages by favourites key, for the favourites list.</summary>
+    public Func<string, string?>? MarksTitle { get; set; }
     CancellationTokenSource? _cts; DateTime _lastHist = DateTime.MinValue; int _tick;
 
     public AppModel(IReadOnlyDictionary<string, string> opt)
@@ -60,6 +66,8 @@ public sealed class AppModel
         Cfg = AlertConfig.Load(Store.Dir, opt);
         Alerts = new AlertEngine(Cfg, Store.Dir, new GuiBeepSink());
         History = new History(Store.Dir);
+        Favs = Favourites.Load(Store.Dir);
+        if (Favs.LoadProblem != null) Log.Info(Favs.LoadProblem);
         Offline = opt.ContainsKey("offline");
         if (opt.TryGetValue("meters", out var mt) && double.TryParse(mt, NumberStyles.Float, CultureInfo.InvariantCulture, out var mv) && mv > 0) Meters = mv;
         Tags = new TagSaver(api, Store) { Download = !opt.ContainsKey("no-tag-export") && !Offline };

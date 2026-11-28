@@ -44,7 +44,7 @@ public sealed record CatalogOperation(
 public sealed record ApiCatalogDoc(CatalogSource Source, int OperationCount, IReadOnlyList<CatalogOperation> Operations);
 
 /// <summary>Every operation of the Elexon Insights API, from the checked-in <c>Insights/ApiCatalog.json</c> (generated from the OpenAPI document by
-/// ElexonConsole.CatalogGen; see spec/README.md). The app never parses the spec at run time.</summary>
+/// ElexonConsole.CatalogGen; see spec/README.md). The pages never parse the spec; only the "API changes" page does, on request, to compare a newer one.</summary>
 public static class ApiCatalog
 {
     /// <summary>The one serializer setting used to write and read the catalog, so a regenerated file compares byte for byte.</summary>

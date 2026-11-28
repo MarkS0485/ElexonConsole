@@ -284,8 +284,8 @@ Two group pills sit left of the tabs. **Mark's View** holds the pages above, unc
 every operation of the Elexon Insights API (326 in the current spec), listed by the spec's tags with a search box over
 dataset code, path and summary. Every page has the same layout, built from the operation's catalog entry:
 
-- a header with the summary, the endpoint (`GET /datasets/FUELINST`), the full request URL (copyable), the spec's
-  description, the source, fetch time, HTTP status, row count and any error, with the URL;
+- a header with a favourite star, the summary, the endpoint (`GET /datasets/FUELINST`), the full request URL (copyable),
+  a HELP panel, the source, fetch time, HTTP status, row count and any error, with the URL;
 - a parameter bar made from the operation's parameters: date pickers, date and UTC time, settlement period 1-50
   (46 or 50 on clock-change days), drop-downs for the spec's enumerations, BM unit search over the reference list,
   comma-separated lists for array parameters. Starting values: today and the current settlement period on the UK
@@ -340,6 +340,30 @@ the generated pages; the smoke window is never shown on the desktop (off screen,
 The pages are driven by `ElexonConsole.Core/Insights/ApiCatalog.json`, generated from the OpenAPI document by
 `ElexonConsole.CatalogGen` (see `spec/README.md`). Pages get data through `IInsightsSource` (live API now; an archive
 can be added behind it), and every result keeps the raw response with its URL, fetch time and status.
+
+### Favourites, help and API changes
+
+- **Favourites.** The star (☆) beside a page's title adds it to the FAVOURITES group at the top of the Insights API
+  list; Mark's View pages have the same star in their title card and open in Mark's View from that list. Favourites are
+  kept in `favourites.json` in the data folder (next to `alerts.json`), in the order they were starred, and survive
+  restarts. A file that cannot be read is copied to `favourites.json.bad` and the app starts with none; a favourite
+  whose operation has left the API stays in the file but is not listed.
+- **Help.** HELP on a generated page opens what the spec says about the operation, then every parameter (name, type,
+  where it goes, required or optional, the spec's description, allowed values, default, example, documented limits)
+  and every response column (name, type, the spec's description), then the page's notes: the default window, any
+  "Spec mismatch" and other curation notes. The spec's text is shown as plain text: line breaks and list items are
+  kept, links are shown as text with their URL, and any other HTML or markdown is removed, never interpreted.
+- **API changes.** The first entry under API CHANGES compares this build's catalog with Elexon's current OpenAPI
+  document: operations added and removed, and for the others the parameters and response columns added, removed or
+  changed (type, format, required, allowed values, default, limits, description), plus changes to an operation's
+  summary, description, tag, deprecation and response shape (example values are not compared: the spec moves its
+  example dates forward between releases). CHECK FOR API CHANGES downloads
+  `https://data.elexon.co.uk/swagger/v1/swagger.json` only when pressed (the app never downloads it on its own); OPEN
+  SPEC FILE compares a saved copy; SAVE SPEC keeps the downloaded document; COPY REPORT copies the list as text. The
+  pages keep using the catalog they were built with until a maintainer refreshes it (`spec/README.md`).
+- Search: Enter opens the first match and Esc clears the box. Empty results say which values were asked for and why
+  the data may be empty; HTTP errors add a line on what the status usually means (for example, a 5xx is on Elexon's
+  side). The BM unit box says when the unit list has not loaded yet and how many ids it knows.
 
 ### Console screen to desktop page
 

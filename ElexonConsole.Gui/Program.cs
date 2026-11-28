@@ -67,6 +67,9 @@ public static class Program
             bool liveApi = opt.ContainsKey("insights-live");   // manual check only: generated pages fetch from the API; CI never passes it
             if (!liveApi) App.Model.Insights = new ElexonConsole.Insights.OfflineInsightsSource();   // generated pages make no requests in the smoke test (their offline state is drawn)
             if (marks) Task.Run(() => App.Model.PollOnceAsync()).GetAwaiter().GetResult();   // off the UI thread: the toolkit installs a synchronization context
+            // favourites held in memory only: the user's favourites.json is neither shown nor changed by the smoke test
+            var favs = new ElexonConsole.Data.Favourites(); App.Model.Favs = favs;
+            foreach (var k in new[] { "GET /datasets/FUELINST", "GET /datasets/FREQ", ElexonConsole.Data.Favourites.MarksKey("Generation", "Flows and carbon"), "GET /no/such/operation" }) favs.Set(k, true);
             var w = new MainWindow(App.Model);
             try
             {
@@ -101,7 +104,7 @@ public static class Program
                 foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights/{op.Tag}/{op.Id}@{sz.Width:0}x{sz.Height:0}")); }
             }
             // Insights API with data: every operation with a recorded real response (ElexonConsole.Core.Tests/Fixtures), drawn with its automatic chart, no network
-            var fxOps = new List<ElexonConsole.Insights.CatalogOperation>(); int charted = 0;
+            var fxOps = new List<ElexonConsole.Insights.CatalogOperation>(); int charted = 0; ElexonConsole.Insights.CatalogOperation? helpShot = null;
             var fxDir = opt.TryGetValue("fixtures", out var fd) && fd != "true" ? fd : ElexonConsole.Insights.FixtureInsightsSource.FindDir(AppContext.BaseDirectory);
             if (fxDir == null && insights) problems.Add("Insights fixtures: folder not found (ElexonConsole.Core.Tests/Fixtures next to the build; or pass --fixtures <dir>)");
             else if (fxDir != null && insights)
@@ -119,9 +122,39 @@ public static class Program
                     if (c is { Kind: not ElexonConsole.Insights.AutoChartKind.None }) charted++;
                     Console.WriteLine($"insights-fixture {op.Id}: {r.Rows.Count} rows -> {(c == null ? "none" : $"{c.Kind} {c.Value} {(c.Key != null ? "by " + c.Key + " " : "")}{c.Series.Count} series {c.PointsDrawn} points{(c.Reason != null ? " (" + c.Reason + ")" : "")}; {c.Note}")}");
                     foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights fixture/{op.Id}@{sz.Width:0}x{sz.Height:0}")); }
+                    // the help panel open (the spec's text for the operation, every parameter and column, the page's notes)
+                    p.ShowHelp(true); Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    if (!p.HelpShown) problems.Add($"Insights fixture {op.Id}: the help panel did not open");
+                    foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights fixture/{op.Id}+help@{sz.Width:0}x{sz.Height:0}")); }
+                    if (helpShot == null) helpShot = op; else p.ShowHelp(false);
                 }
                 if (only == null && charted < 10) problems.Add($"Insights fixtures: only {charted} pages drew a chart");
                 App.Model.Insights = before;
+            }
+            // favourites: three of the four keys name a page (the unknown operation is kept but not listed); starring and un-starring a page updates the list
+            int favRows = w.SmokeFavouriteRows;
+            if (favRows != 3) problems.Add($"Favourites: {favRows} listed, expected 3");
+            if (insights)
+            {
+                var hp = w.SmokeShowInsights(ElexonConsole.Insights.ApiCatalog.Find("GET /health")!, 2000);
+                favs.Toggle(hp.Operation.Id); int on = w.SmokeFavouriteRows; bool starred = hp.IsFavourite; favs.Toggle(hp.Operation.Id); int off = w.SmokeFavouriteRows;
+                if (on != 4 || off != 3 || !starred) problems.Add($"Favourites: starring /health gave {on} then {off} rows (expected 4 then 3)");
+            }
+            // API changes page: its starting state, then the comparison of the two small test specs (ElexonConsole.Core.Tests/SpecFixtures); nothing is downloaded
+            ElexonConsole.Insights.ApiDiff? changes = null;
+            bool wantChanges = insights && (only == null || "api changes".Contains(only, StringComparison.OrdinalIgnoreCase));
+            var specDir = fxDir != null ? Path.Combine(Path.GetDirectoryName(fxDir)!, "SpecFixtures") : null;
+            if (wantChanges && (specDir == null || !File.Exists(Path.Combine(specDir, "spec-old.json")))) problems.Add("API changes: SpecFixtures folder not found");
+            else if (wantChanges)
+            {
+                ElexonConsole.Insights.ApiCatalogDoc Gen(string f) => ElexonConsole.Insights.SpecCatalogGenerator.Generate(File.ReadAllBytes(Path.Combine(specDir!, f)), "file:" + f, "2026-11-28");
+                var cp = w.SmokeShowChanges(null);
+                foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights/API changes (not checked)@{sz.Width:0}x{sz.Height:0}")); }
+                changes = ElexonConsole.Insights.SpecDiff.Compare(Gen("spec-old.json"), Gen("spec-new.json"));
+                cp = w.SmokeShowChanges(changes);
+                if (cp.Diff != changes || cp.Busy) problems.Add("API changes: the comparison was not shown");
+                foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights/API changes (test specs)@{sz.Width:0}x{sz.Height:0}")); }
+                Console.WriteLine("api-changes (test specs): " + changes.Summary);
             }
             if (opt.TryGetValue("shots", out var dir) && dir != "true")
             {
@@ -136,12 +169,15 @@ public static class Program
                     foreach (var sz in sizes) { w.SmokeShowInsights(op, 0); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"api{k++ / sizes.Length:00}_{Safe(op.Tag)}_{Safe(op.Path)}_{sz.Width:0}x{sz.Height:0}.png")); }
                 int q = 0;
                 foreach (var op in fxOps)
-                    foreach (var sz in sizes) { w.SmokeShowInsights(op, 0); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"fx{q++ / sizes.Length:00}_{Safe(op.Path)}_{sz.Width:0}x{sz.Height:0}.png")); }
+                    foreach (var sz in sizes) { w.SmokeShowInsights(op, 0); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"fx{q++ / sizes.Length:00}_{Safe(op.Path)}{(op == helpShot ? "_help" : "")}_{sz.Width:0}x{sz.Height:0}.png")); }
+                if (changes != null)
+                    foreach (var sz in sizes) { w.SmokeShowChanges(changes); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"changes_test_specs_{sz.Width:0}x{sz.Height:0}.png")); }
             }
             if (problems.Count > 0) { Console.WriteLine($"SMOKE FAILED ({problems.Count}): " + string.Join(" | ", problems.Take(25))); return 1; }
             if (marks) Console.WriteLine($"SMOKE OK: {w.PageCount} pages in {w.Tabs.Count} tabs updated with live data, no load errors, layout checked at 1100x700, 1920x1080 and 3840x2160 with no zero-sized or clipped card");
             if (insights) Console.WriteLine($"SMOKE OK: {sample.Count} generated Insights API pages (one per tag, {(liveApi ? "live" : "offline state")}) laid out at the same sizes with no zero-sized or clipped card and no text off the type scale");
-            if (insights) Console.WriteLine($"SMOKE OK: {fxOps.Count} generated pages drawn from recorded responses (offline), {charted} with an automatic chart, the same layout and type-scale checks");
+            if (insights) Console.WriteLine($"SMOKE OK: {fxOps.Count} generated pages drawn from recorded responses (offline), {charted} with an automatic chart, the same layout and type-scale checks, with the help panel closed and open");
+            Console.WriteLine($"SMOKE OK: {favRows} favourites listed (in memory, favourites.json untouched){(insights ? ", starring a page added and removed one" : "")}{(changes != null ? "; API changes page laid out before and after a comparison (test specs, no download)" : "")}");
             return 0;
         }
         catch (Exception e) { Console.WriteLine("SMOKE FAILED: " + e); return 1; }

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using ElexonConsole.CatalogGen;
 using ElexonConsole.Insights;
 using Xunit;
 

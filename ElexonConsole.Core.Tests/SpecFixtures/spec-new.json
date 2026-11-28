@@ -1,0 +1,68 @@
+{
+  "openapi": "3.0.4",
+  "info": { "title": "Test.Api", "version": "1.0" },
+  "paths": {
+    "/a": {
+      "get": {
+        "tags": [ "Alpha" ],
+        "summary": "Alpha readings (ALPHA)",
+        "description": "Readings.<br>Up to <b>14 days</b>.",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "description": "Start", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "required": true, "description": "End", "schema": { "type": "string", "format": "date" } },
+          { "name": "level", "in": "query", "schema": { "enum": [ "a", "b", "c" ], "type": "string" } },
+          { "name": "format", "in": "query", "schema": { "enum": [ "json", "csv" ], "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RowResponse" } } } } }
+      }
+    },
+    "/c": {
+      "get": {
+        "tags": [ "Beta" ],
+        "summary": "Gamma (unchanged)",
+        "parameters": [ { "name": "date", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } } ],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    },
+    "/d": {
+      "get": {
+        "tags": [ "Delta" ],
+        "summary": "Delta (new)",
+        "deprecated": true,
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    },
+    "/e": {
+      "get": {
+        "tags": [ "Beta" ],
+        "summary": "Epsilon",
+        "description": "New words.",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AlphaRow": {
+        "type": "object",
+        "properties": {
+          "publishTime": { "type": "string", "format": "date-time" },
+          "time": { "type": "string", "format": "date-time" },
+          "value": { "type": "number", "format": "double", "description": "The value" }
+        }
+      },
+      "Row": {
+        "type": "object",
+        "properties": {
+          "time": { "type": "string", "format": "date-time" },
+          "value": { "type": "integer", "format": "int32", "description": "The value" },
+          "name": { "type": "string", "nullable": true }
+        }
+      },
+      "RowResponse": {
+        "type": "object",
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/AlphaRow" } } }
+      }
+    }
+  }
+}

@@ -50,6 +50,28 @@ public sealed class InsightsPageModel
         return string.Join("\n", parts);
     }
 
+    /// <summary>What the rows table says when a request worked but returned no rows: the values that were asked for, and why it may be empty (metered data is
+    /// published weeks after the day; event data such as notices may simply have none in the window).</summary>
+    public static string EmptyText(CatalogOperation op, IReadOnlyDictionary<string, string?> values)
+    {
+        var asked = values.Where(kv => kv.Value != null && kv.Key != "format").Select(kv => $"{kv.Key} {kv.Value}").ToList();
+        string head = "Elexon returned no rows" + (asked.Count > 0 ? " for " + string.Join(", ", asked.Take(6)) + (asked.Count > 6 ? ", ..." : "") : "") + ".";
+        if (ParameterDefaults.IsSettled(op)) return head + $" Metered data such as {string.Join(", ", op.DatasetCodes)} is published about {ParameterDefaults.SettleLagDays} days after the settlement day, so recent days are empty.";
+        if (op.Parameters.Count == 0) return head + " This endpoint takes no parameters, so there is nothing to change; try again later.";
+        return head + " Some data (notices, messages, rare events) has no rows in many windows: try a wider window or an earlier day.";
+    }
+
+    /// <summary>A plain-English line for an HTTP failure, added under the API's own message: what the status usually means here.</summary>
+    public static string? ErrorHint(int? status) => status switch
+    {
+        null => "No response: check the network connection, then REFRESH.",
+        400 => "The API refused these parameters: its message above says which. Some endpoints need parameters, or narrower windows, that the spec does not mention.",
+        404 => "Not found: for a path with a value in it (a date, a period, a code), check that value.",
+        429 => "Rate limited: wait a minute, then REFRESH.",
+        >= 500 => "An error on Elexon's side, not in the request: try again later.",
+        _ => null,
+    };
+
     /// <summary>Operations matching every word of the query in their dataset codes, path, summary or tag (case-insensitive). An empty query matches all.</summary>
     public static IEnumerable<CatalogOperation> Search(IEnumerable<CatalogOperation> ops, string? query)
     {

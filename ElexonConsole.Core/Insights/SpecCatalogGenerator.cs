@@ -1,12 +1,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ElexonConsole.Insights;
-
-namespace ElexonConsole.CatalogGen;
+namespace ElexonConsole.Insights;
 
 /// <summary>Turns the Elexon Insights OpenAPI document into the catalog: every operation in document order with its parameters (as declared) and the
-/// columns of its response rows (in schema order, with where the row array sits). Deterministic: the same spec bytes and source give the same catalog.</summary>
+/// columns of its response rows (in schema order, with where the row array sits). Deterministic: the same spec bytes and source give the same catalog.
+/// Used by ElexonConsole.CatalogGen to write ApiCatalog.json, and by the app's "API changes" page to read a newer spec it was asked to download.</summary>
 public static class SpecCatalogGenerator
 {
     static readonly string[] Methods = { "get", "put", "post", "delete", "patch", "head", "options" };

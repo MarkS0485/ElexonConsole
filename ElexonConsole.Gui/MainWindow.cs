@@ -71,9 +71,33 @@ public sealed class TabPage : IPage
         Select(0);
     }
 
+    // ---- favourite star (the favourites list is at the top of the Insights API list) ----
+    ElexonConsole.Data.Favourites? _favs; ToggleButton? _star; bool _paintingStar;
+    /// <summary>The favourites key of a section of this tab.</summary>
+    public string KeyOf(IPage p) => ElexonConsole.Data.Favourites.MarksKey(Title, p.Title);
+
+    /// <summary>Adds the star that adds the selected section to the favourites.</summary>
+    public void EnableFavourites(ElexonConsole.Data.Favourites favs)
+    {
+        _favs = favs; _star = new ToggleButton { VerticalAlignment = VerticalAlignment.Center };
+        _star.IsCheckedChanged += (_, _) => { if (!_paintingStar && _favs != null) _favs.Set(KeyOf(_subs[_sel]), _star.IsChecked == true); };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        if (_subs.Count > 1) { _title.Right = null; right.Children.Add(_pills); }
+        right.Children.Add(_star); _title.Right = right; PaintStar();
+    }
+
+    public void PaintStar()
+    {
+        if (_star == null || _favs == null) return;
+        _paintingStar = true;
+        try { bool on = _favs.Contains(KeyOf(_subs[_sel])); _star.IsChecked = on; _star.Content = on ? InsightsPage.StarOn : InsightsPage.StarOff; _star.Foreground = on ? Pal.Amber : Pal.Muted; ToolTip.SetTip(_star, on ? "A favourite: listed at the top of the Insights API list. Press to remove it." : "Add this page to the favourites (listed at the top of the Insights API list, kept between runs)"); }
+        finally { _paintingStar = false; }
+    }
+
     public void Select(int i)
     {
         _sel = Math.Clamp(i, 0, _subs.Count - 1); var p = _subs[_sel];
+        PaintStar();
         _title.Set(p.Title == Title ? Title : $"{Title}  ·  {p.Title}", Sub.GetValueOrDefault(p.Title, ""));
         if (!p.Fills && !_scrollers.ContainsKey(p)) _scrollers[p] = new ScrollViewer { Content = p.View, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _host.Content = p.Fills ? p.View : _scrollers[p];
@@ -123,6 +147,10 @@ public sealed class MainWindow : Window
         _tabs.Add(new TabPage("Alerts", new AlertsPage(m), new NoticesPage(m), new HealthPage(m)));
         _tabs.Add(new TabPage("Tools", new TagsPage(m), new GlossaryPage()));
         _m.OpenUnit = id => { unit.Open(id); var t = _tabs.First(x => x.Contains(unit)); t.Show(unit); Select(t); };
+        foreach (var t in _tabs) t.EnableFavourites(m.Favs);
+        _m.MarksTitle = key => FindMarks(key) is { } x ? (x.Page.Title == x.Tab.Title ? x.Tab.Title : $"{x.Tab.Title}  ·  {x.Page.Title}") : null;
+        _m.OpenMarks = key => { if (FindMarks(key) is { } x) { x.Tab.Show(x.Page); Select(x.Tab); } };
+        m.Favs.Changed += () => Dispatcher.UIThread.Post(() => { foreach (var t in _tabs) t.PaintStar(); });
         _insights = new InsightsBrowser(m);
         _gMark = new SectionPill("Mark's View", () => { if (_current != null) Select(_current); }); _gApi = new SectionPill("Insights API", ShowApi);
         ToolTip.SetTip(_gMark, "The app's own pages: market, generation, settlement, outlook, assets, alerts and tools"); ToolTip.SetTip(_gApi, "Every Elexon Insights API endpoint, one page each, in the API's own format");
@@ -174,6 +202,13 @@ public sealed class MainWindow : Window
     {
         ScaleFactor = Math.Clamp(Math.Min(s.Width / 1600.0, s.Height / 940.0), 0.85, 2.6);
         _scale.LayoutTransform = new ScaleTransform(ScaleFactor, ScaleFactor);
+    }
+
+    /// <summary>The Mark's View tab and section a favourites key names (null when no such page exists any more).</summary>
+    (TabPage Tab, IPage Page)? FindMarks(string key)
+    {
+        foreach (var t in _tabs) foreach (var p in t.Subs) if (t.KeyOf(p) == key) return (t, p);
+        return null;
     }
 
     void Step(int d) { int i = _tabs.IndexOf(_current!); if (i >= 0) Select(_tabs[(i + d + _tabs.Count) % _tabs.Count]); }
@@ -253,6 +288,12 @@ public sealed class MainWindow : Window
         for (int i = 0; i < waitMs / 20 && p.Busy; i++) { Thread.Sleep(20); Dispatcher.UIThread.RunJobs(); }
         Dispatcher.UIThread.RunJobs(); _insights.Update(); return p;
     }
+
+    /// <summary>Shows the "API changes" page with a comparison (or its starting state), without downloading anything (smoke).</summary>
+    public ApiChangesPage SmokeShowChanges(ElexonConsole.Insights.ApiDiff? d) { ShowApi(); _insights.OpenChanges(); _insights.Changes.Show(d); Dispatcher.UIThread.RunJobs(); return _insights.Changes; }
+
+    /// <summary>The favourites listed at the top of the Insights API list (smoke).</summary>
+    public int SmokeFavouriteRows { get { Dispatcher.UIThread.RunJobs(); return _insights.FavouriteRows; } }
 
     /// <summary>Selects a tab by title (smoke).</summary>
     public void SelectTab(string title) { var t = _tabs.First(x => x.Title == title); Select(t); }

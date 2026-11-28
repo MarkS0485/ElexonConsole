@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using ElexonConsole.Data;
 using ElexonConsole.Gui.Controls;
 using ElexonConsole.Insights;
 using static ElexonConsole.Gui.W;
@@ -20,48 +21,100 @@ public sealed class InsightsBrowser
     readonly AppModel _m; readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     readonly StackPanel _list = new() { Spacing = 0 }; readonly TextBox _search = new() { Watermark = "search code, path or summary" }; readonly TextBlock _count = W.T("", Ty.Caption, Pal.Muted);
     readonly Dictionary<string, InsightsPage> _pages = new(); readonly List<(string Tag, TextBlock Head, List<(CatalogOperation Op, Border Row)> Rows)> _groups = new();
+    // ---- favourites (starred Insights and Mark's View pages, favourites.json) and the API changes page, above the tag groups ----
+    readonly TextBlock _favHead = Head("FAVOURITES"), _changesHead = Head("API CHANGES"); readonly StackPanel _favList = new() { Spacing = 0 };
+    readonly TextBlock _favEmpty = W.Note("Star a page with " + InsightsPage.StarOff + " to keep it here (Mark's View pages too)."); readonly Border _changesRow;
+    readonly List<(string Key, CatalogOperation? Op, string Text, Border Row)> _favRows = new();
+    ApiChangesPage? _changes; bool _onChanges;
     public Control View { get; }
     public InsightsPage? Current { get; private set; }
+    /// <summary>Whether the "API changes" page is showing rather than an operation's page.</summary>
+    public bool ShowingChanges => _onChanges;
+    public ApiChangesPage Changes => _changes ??= new ApiChangesPage(op => Open(op));
+    /// <summary>Favourites listed (those whose page exists).</summary>
+    public int FavouriteRows => _favRows.Count;
+
+    static TextBlock Head(string text) { var h = W.T(text, Ty.Caption, Pal.Accent, true); h.Margin = new Thickness(4, 10, 0, 4); return h; }
 
     public InsightsBrowser(AppModel m)
     {
         _m = m;
+        _favEmpty.Margin = new Thickness(6, 0, 6, 4);
+        _changesRow = Entry("Check for API changes", "compare the catalog with the live spec", false, "Download Elexon's current OpenAPI document (only when you press the button on that page) and list what changed against this build's catalog", OpenChanges, () => _onChanges);
+        _list.Children.Add(_favHead); _list.Children.Add(_favEmpty); _list.Children.Add(_favList); _list.Children.Add(_changesHead); _list.Children.Add(_changesRow);
         foreach (var (tag, ops) in ApiCatalog.ByTag())
         {
-            var head = W.T($"{tag.ToUpperInvariant()}  ({ops.Count})", Ty.Caption, Pal.Accent, true); head.Margin = new Thickness(4, 10, 0, 4);
+            var head = Head($"{tag.ToUpperInvariant()}  ({ops.Count})");
             _list.Children.Add(head); var rows = new List<(CatalogOperation, Border)>();
             foreach (var op in ops) { var r = Entry(op); _list.Children.Add(r); rows.Add((op, r)); }
             _groups.Add((tag, head, rows));
         }
         _search.TextChanged += (_, _) => Filter();
-        ToolTip.SetTip(_search, "Every word must match a dataset code, the endpoint path, the summary or the tag");
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { _search.Text = ""; e.Handled = true; }
+            else if (e.Key == Key.Enter && _groups.SelectMany(g => g.Rows).FirstOrDefault(r => r.Row.IsVisible).Op is { } first) { Open(first); e.Handled = true; }
+        };
+        ToolTip.SetTip(_search, "Every word must match a dataset code, the endpoint path, the summary or the tag. Enter opens the first match, Esc clears.");
         var nav = Kit.Card("Insights API", Kit.Stack((_search, 0), (_count, 0), (Kit.Scroll(_list), 1)), $"{ApiCatalog.Operations.Count} operations");
         var g = new Grid { ColumnDefinitions = { new ColumnDefinition(new GridLength(320)), new ColumnDefinition(GridLength.Star) }, ColumnSpacing = Sp.Gap };
         g.Children.Add(nav); Grid.SetColumn(_host, 1); g.Children.Add(_host); View = g;
-        Filter();
+        _m.Favs.Changed += () => Dispatcher.UIThread.Post(() => { BuildFavourites(); foreach (var p in _pages.Values) p.PaintStar(); });
+        BuildFavourites(); Filter();
         Open(ApiCatalog.Find("GET /datasets/FUELINST") ?? ApiCatalog.Operations[0], fetch: false);
     }
 
-    Border Entry(CatalogOperation op)
+    Border Entry(CatalogOperation op) =>
+        Entry(op.Summary, op.Path, op.Deprecated, $"{op.Summary}\n{op.Method} {op.Path}{(op.DatasetCodes.Count > 0 ? "\n" + string.Join(", ", op.DatasetCodes) : "")}", () => Open(op), () => !_onChanges && Current?.Operation == op, mono: true);
+
+    Border Entry(string title, string sub, bool muted, string tip, Action open, Func<bool> selected, bool mono = false)
     {
-        var name = W.T(op.Summary, Ty.Body, op.Deprecated ? Pal.Muted : Pal.Text); var path = W.T(op.Path, Ty.Caption, Pal.Muted); path.FontFamily = Pal.MonoFont;
-        var b = new Border { Padding = new Thickness(6, 3), CornerRadius = Sp.Control, Cursor = new Cursor(StandardCursorType.Hand), Focusable = true, Background = Brushes.Transparent, Child = new StackPanel { Spacing = 0, Children = { name, path } } };
-        ToolTip.SetTip(b, $"{op.Summary}\n{op.Method} {op.Path}{(op.DatasetCodes.Count > 0 ? "\n" + string.Join(", ", op.DatasetCodes) : "")}");
-        b.PointerPressed += (_, _) => Open(op); b.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) Open(op); };
-        b.PointerEntered += (_, _) => { if (Current?.Operation != op) b.Background = Pal.Hover; }; b.PointerExited += (_, _) => Paint();
+        var name = W.T(title, Ty.Body, muted ? Pal.Muted : Pal.Text); var path = W.T(sub, Ty.Caption, Pal.Muted); if (mono) path.FontFamily = Pal.MonoFont;
+        var b = new Border { Padding = new Thickness(6, 3), CornerRadius = Sp.Control, Cursor = new Cursor(StandardCursorType.Hand), Focusable = true, Background = Brushes.Transparent, Child = new StackPanel { Spacing = 0, Children = { name, path } }, Tag = selected };
+        ToolTip.SetTip(b, tip);
+        b.PointerPressed += (_, _) => open(); b.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) open(); };
+        b.PointerEntered += (_, _) => { if (!selected()) b.Background = Pal.Hover; }; b.PointerExited += (_, _) => Paint();
         return b;
     }
 
-    void Paint() { foreach (var g in _groups) foreach (var (op, row) in g.Rows) row.Background = Current?.Operation == op ? Pal.PanelHi : Brushes.Transparent; }
+    void Paint()
+    {
+        foreach (var c in _list.Children.Concat(_favList.Children)) if (c is Border { Tag: Func<bool> sel } b) b.Background = sel() ? Pal.PanelHi : Brushes.Transparent;
+    }
+
+    /// <summary>The favourites group: starred Insights API pages and Mark's View pages, in the order they were starred. Keys of pages that no longer
+    /// exist (an operation removed from the API) stay in the file but are not listed.</summary>
+    void BuildFavourites()
+    {
+        _favList.Children.Clear(); _favRows.Clear();
+        foreach (var key in _m.Favs.Keys)
+        {
+            if (Favourites.IsMarks(key))
+            {
+                if (_m.MarksTitle?.Invoke(key) is not { } title) continue;
+                var k = key; var row = Entry(title, "Mark's View", false, $"{title}\nopens in Mark's View", () => _m.OpenMarks?.Invoke(k), () => false);
+                _favRows.Add((key, null, title, row)); _favList.Children.Add(row);
+            }
+            else if (ApiCatalog.Find(key) is { } op) { var row = Entry(op); _favRows.Add((key, op, op.Summary, row)); _favList.Children.Add(row); }
+        }
+        Filter(); Paint();
+    }
 
     void Filter()
     {
         var hits = InsightsPageModel.Search(ApiCatalog.Operations, _search.Text).ToHashSet(); int n = 0;
+        var words = (_search.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        bool searching = words.Length > 0;
         foreach (var g in _groups)
         {
             int k = 0; foreach (var (op, row) in g.Rows) { row.IsVisible = hits.Contains(op); if (row.IsVisible) k++; }
             g.Head.IsVisible = k > 0; g.Head.Text = $"{g.Tag.ToUpperInvariant()}  ({k})"; n += k;
         }
+        int f = 0;
+        foreach (var (_, op, text, row) in _favRows) { row.IsVisible = op != null ? hits.Contains(op) : words.All(w => text.Contains(w, StringComparison.OrdinalIgnoreCase)); if (row.IsVisible) f++; }
+        _favHead.Text = $"FAVOURITES  ({f})"; _favHead.IsVisible = !searching || f > 0; _favEmpty.IsVisible = !searching && _favRows.Count == 0;
+        bool ch = words.All(w => "api changes check spec diff swagger openapi".Contains(w, StringComparison.OrdinalIgnoreCase));
+        _changesHead.IsVisible = ch; _changesRow.IsVisible = ch;
         _count.Text = n == ApiCatalog.Operations.Count ? $"{n} operations in {_groups.Count} groups" : $"{n} of {ApiCatalog.Operations.Count} operations match";
     }
 
@@ -69,11 +122,15 @@ public sealed class InsightsBrowser
     public void Open(CatalogOperation op, bool fetch = true)
     {
         if (!_pages.TryGetValue(op.Id, out var p)) { p = new InsightsPage(_m, op); _pages[op.Id] = p; if (fetch) p.Fetch(); }
-        Current = p; _host.Content = p.View; Paint(); p.Update();
+        _onChanges = false; Current = p; _host.Content = p.View; Paint(); p.Update();
     }
 
-    public void Refresh() => Current?.Fetch();
-    public void Update() => Current?.Update();
+    /// <summary>Shows the "API changes" page (it downloads nothing until its button is pressed).</summary>
+    public void OpenChanges() { _onChanges = true; _host.Content = Changes.View; Paint(); }
+
+    /// <summary>Fetches the open operation's page again (REFRESH NOW); the API changes page is never refreshed this way, it only downloads on its own button.</summary>
+    public void Refresh() { if (!_onChanges) Current?.Fetch(); }
+    public void Update() { if (!_onChanges) Current?.Update(); }
 }
 
 /// <summary>The generic page of one Insights API operation, laid out from its catalog entry: a header (summary, endpoint, the request URL, the spec's description,
@@ -84,7 +141,7 @@ public sealed class InsightsPage : IPage
     /// <summary>Rows drawn in the table; the export always has every row.</summary>
     public const int MaxRows = 500;
     readonly AppModel _m; readonly InsightsPageModel _pm; readonly DataTable _table = new();
-    readonly TextBlock _url = W.T("", Ty.Mono, Pal.Text), _status = W.T("", Ty.Caption, Pal.Muted), _error = W.Note(), _desc = W.Note(), _tableNote = W.T("", Ty.Caption, Pal.Muted);
+    readonly TextBlock _url = W.T("", Ty.Mono, Pal.Text), _status = W.T("", Ty.Caption, Pal.Muted), _error = W.Note(), _tableNote = W.T("", Ty.Caption, Pal.Muted);
     readonly Dictionary<string, Func<string?>> _readers = new(); readonly Dictionary<string, Action<string?>> _writers = new();
     readonly Button _fetch, _json, _csv; readonly ScrollViewer _descBox;
     // ---- automatic chart (drawn from the rows off the UI thread; the table keeps every row) ----
@@ -111,21 +168,22 @@ public sealed class InsightsPage : IPage
 
     public InsightsPage(AppModel m, CatalogOperation op)
     {
-        _m = m; _pm = new InsightsPageModel(op, DateTime.UtcNow);
-        _url.FontFamily = Pal.MonoFont; _error.Foreground = Pal.Red; _error.IsVisible = false;
+        _m = m; _pm = new InsightsPageModel(op, DateTime.UtcNow);        _url.FontFamily = Pal.MonoFont; _error.Foreground = Pal.Red; _error.IsVisible = false;
         // ---- header ----
         var title = W.T(op.Summary, Ty.Title, Pal.Accent, true);
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { title } };
+        _star = new ToggleButton { VerticalAlignment = VerticalAlignment.Center }; PaintStar();
+        _star.IsCheckedChanged += (_, _) => { if (!_paintingStar) _m.Favs.Set(op.Id, _star.IsChecked == true); };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _star, title } };
         if (op.Deprecated) titleRow.Children.Add(Kit.Pill("DEPRECATED", Pal.Amber));
         var endpoint = W.T($"{op.Method} {op.Path}", Ty.Mono, Pal.Text, true); endpoint.FontFamily = Pal.MonoFont;
         var meta = W.T($"{op.Tag}{(op.DatasetCodes.Count > 0 ? "  ·  " + string.Join(", ", op.DatasetCodes) : "")}  ·  rows {RowsText(op.RowsAt)}  ·  {op.Columns.Count} columns in the spec", Ty.Caption, Pal.Muted);
         var copy = Kit.Btn("COPY URL", () => _ = Copy(_pm.Request().Url), "Copy the full request URL");
         var urlRow = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }, ColumnSpacing = 8 };
         urlRow.Children.Add(W.Label("REQUEST")); Grid.SetColumn(_url, 1); urlRow.Children.Add(_url); Grid.SetColumn(copy, 2); urlRow.Children.Add(copy);
-        _desc.Text = string.IsNullOrWhiteSpace(op.Description) ? "The spec gives no description for this operation." : Clean(op.Description!);
-        _descBox = new ScrollViewer { Content = _desc, MaxHeight = 140, IsVisible = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 10, 0) };
-        var descBtn = new ToggleButton { Content = "DESCRIPTION" }; ToolTip.SetTip(descBtn, "Show the spec's description of this endpoint");
-        descBtn.IsCheckedChanged += (_, _) => _descBox.IsVisible = descBtn.IsChecked == true;
+        _descBox = new ScrollViewer { MaxHeight = HelpMaxHeight, IsVisible = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 10, 0) };
+        _helpBtn = new ToggleButton { Content = "HELP" }; ToolTip.SetTip(_helpBtn, "What the spec says about this endpoint, each parameter and each response column, and this page's notes");
+        _helpBtn.IsCheckedChanged += (_, _) => { if (_helpBtn.IsChecked == true && _descBox.Content == null) _descBox.Content = BuildHelp(); _descBox.IsVisible = _helpBtn.IsChecked == true; };
+        var descBtn = _helpBtn;
         var provenance = W.T("As published by Elexon Insights: the API's own field names, order and values", Ty.Caption, Pal.Muted);
         // the curation's notes: where the live API requires something its spec does not say (amber), and plain notes about the default window
         var notes = new StackPanel { Spacing = 2 };
@@ -136,7 +194,7 @@ public sealed class InsightsPage : IPage
 
         // ---- parameter bar ----
         var items = new List<Control>();
-        foreach (var f in _pm.Fields) { var lab = W.Label(f.Name + (f.Required ? " *" : "")); ToolTip.SetTip(lab, f.Hint); var c = Editor(f); ToolTip.SetTip(c, f.Hint); items.Add(lab); items.Add(c); }
+        foreach (var f in _pm.Fields) { var lab = W.Label(f.Name + (f.Required ? " *" : "")); ToolTip.SetTip(lab, f.Hint); var c = Editor(f); if (ToolTip.GetTip(c) == null) ToolTip.SetTip(c, f.Hint); items.Add(lab); items.Add(c); }
         _fetch = Kit.Btn("REFRESH", Fetch, "Fetch with these parameters (pages never poll on their own)");
         var reset = Kit.Btn("DEFAULTS", Reset, "Back to the starting values (today, the current settlement period, the last 24 hours)");
         _json = Kit.Btn("EXPORT JSON", () => _ = ExportJson(), "Save the last response exactly as published");
@@ -243,8 +301,58 @@ public sealed class InsightsPage : IPage
 
     static string RowsText(string at) => at switch { CatalogOperation.RowsData => "in data[]", CatalogOperation.RowsRoot => "a bare array", CatalogOperation.RowsObject => "one object", _ => "not described by the spec" };
 
-    /// <summary>Spec descriptions carry a little HTML and markdown; show them as plain text.</summary>
-    static string Clean(string s) => System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(s, "<br ?/?>", "\n"), "<[^>]+>", "").Replace("\r", "").Trim();
+    // ---- favourite star ----
+    public const string StarOn = "★", StarOff = "☆";
+    readonly ToggleButton _star, _helpBtn; bool _paintingStar;
+    public bool IsFavourite => _m.Favs.Contains(_pm.Spec.Id);
+    /// <summary>Shows whether the page is a favourite (also called when the list changes elsewhere).</summary>
+    public void PaintStar()
+    {
+        _paintingStar = true;
+        try { bool on = IsFavourite; _star.IsChecked = on; _star.Content = on ? StarOn : StarOff; _star.Foreground = on ? Pal.Amber : Pal.Muted; ToolTip.SetTip(_star, on ? "A favourite: listed at the top of the Insights API list. Press to remove it." : "Add to favourites (listed at the top of the Insights API list, kept between runs)"); }
+        finally { _paintingStar = false; }
+    }
+
+    // ---- help ----
+    /// <summary>Height of the help panel before it scrolls.</summary>
+    public const double HelpMaxHeight = 210;
+    /// <summary>Opens or closes the help panel (smoke).</summary>
+    public void ShowHelp(bool on) => _helpBtn.IsChecked = on;
+    public bool HelpShown => _descBox.IsVisible;
+
+    /// <summary>The help panel: the spec's description of the operation, then every parameter and response column (name, type, the spec's description), then the
+    /// page's curated notes. All of the spec's text is shown as plain text (<see cref="SpecText.Plain"/>); nothing in it is interpreted as markup.</summary>
+    Control BuildHelp()
+    {
+        var h = OperationHelp.For(_pm);
+        var p = new StackPanel { Spacing = 4 };
+        TextBlock Section(string s) { var t = W.Label(s); t.Foreground = Pal.Accent; t.Margin = new Thickness(0, 6, 0, 0); return t; }
+        var about = W.Note(h.Description); about.Foreground = Pal.Text; p.Children.Add(Section("ABOUT THIS ENDPOINT")); p.Children.Add(about);
+        Grid Table(IReadOnlyList<HelpItem> items)
+        {
+            var g = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) }, ColumnSpacing = 14, RowSpacing = 3 };
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i]; g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                var n = W.T(it.Name, Ty.Mono, Pal.Text, true); n.FontFamily = Pal.MonoFont; n.VerticalAlignment = VerticalAlignment.Top;
+                var ty = W.T(it.Type + (it.Flags != null ? "\n" + it.Flags : ""), Ty.Caption, Pal.Muted); ty.VerticalAlignment = VerticalAlignment.Top;
+                var d = W.Note(it.Description.Length > 0 ? it.Description : "(no description in the spec)"); if (it.Description.Length > 0) d.Foreground = Pal.Text;
+                Grid.SetRow(n, i); Grid.SetRow(ty, i); Grid.SetColumn(ty, 1); Grid.SetRow(d, i); Grid.SetColumn(d, 2);
+                g.Children.Add(n); g.Children.Add(ty); g.Children.Add(d);
+            }
+            return g;
+        }
+        p.Children.Add(Section($"PARAMETERS  ({h.Parameters.Count})"));
+        if (h.Parameters.Count > 0) p.Children.Add(Table(h.Parameters)); else p.Children.Add(W.Note("This endpoint takes no parameters."));
+        p.Children.Add(Section($"RESPONSE COLUMNS  ({h.Columns.Count})"));
+        if (h.Columns.Count > 0) p.Children.Add(Table(h.Columns)); else p.Children.Add(W.Note("The spec does not describe the response rows."));
+        if (h.Notes.Count > 0)
+        {
+            p.Children.Add(Section("NOTES FOR THIS PAGE"));
+            foreach (var n in h.Notes) { var t = W.Note("- " + n); t.Foreground = n.StartsWith("Spec mismatch", StringComparison.Ordinal) ? Pal.Amber : Pal.Muted; p.Children.Add(t); }
+        }
+        return p;
+    }
 
     Control Editor(ParamField f)
     {
@@ -299,11 +407,18 @@ public sealed class InsightsPage : IPage
             case ParamKind.BmUnit:
             {
                 var a = new AutoCompleteBox { Width = p.IsArray ? 220 : 160, Watermark = p.IsArray ? "BM units, comma separated" : "BM unit id", FilterMode = AutoCompleteFilterMode.Custom, MinimumPrefixLength = 1, MaxDropDownHeight = 260 };
-                a.ItemsSource = UnitIds();
                 static string Last(string? s) { s ??= ""; int i = s.LastIndexOf(','); return (i >= 0 ? s[(i + 1)..] : s).Trim(); }
+                void Load()
+                {
+                    var ids = UnitIds(); a.ItemsSource = ids;
+                    // the list comes from the reference feed (Mark's View loads it in the background); until then any id can still be typed
+                    a.Watermark = ids.Count > 0 ? (p.IsArray ? "BM units, comma separated" : "BM unit id") : "BM unit id (list not loaded yet)";
+                    ToolTip.SetTip(a, f.Hint + (ids.Count > 0 ? $"\n{ids.Count:N0} known BM unit ids (Elexon and National Grid): type any part of one" : "\nthe list of known BM units has not loaded yet; type the id"));
+                }
+                Load();
                 a.TextFilter = (search, item) => item != null && Last(search).Length > 0 && item.Contains(Last(search), StringComparison.OrdinalIgnoreCase);
                 if (p.IsArray) a.TextSelector = (search, item) => { search ??= ""; int i = search.LastIndexOf(','); return (i >= 0 ? search[..(i + 1)] + " " : "") + item; };
-                a.GotFocus += (_, _) => { if (a.ItemsSource is not IReadOnlyList<string> { Count: > 0 }) a.ItemsSource = UnitIds(); };
+                a.GotFocus += (_, _) => { if (a.ItemsSource is not IReadOnlyList<string> { Count: > 0 }) Load(); };
                 a.TextChanged += (_, _) => Set(a.Text);
                 _writers[name] = v => a.Text = v ?? ""; a.Text = Get() ?? ""; c = a; break;
             }
@@ -361,17 +476,16 @@ public sealed class InsightsPage : IPage
         if (_result == null) { _status.Text = "not fetched yet: press REFRESH"; _error.IsVisible = false; _table.Set(cols, Widths(cols, Array.Empty<string[]>()), Array.Empty<TableRow>(), "not fetched yet"); _tableNote.Text = ""; return; }
         var r = _result;
         _status.Text = $"source {r.Source}  ·  fetched {W.Hms(r.FetchedUtc)} UK ({r.FetchedUtc:HH:mm:ss} UTC)  ·  HTTP {(r.HttpStatus?.ToString() ?? "-")}  ·  {r.Rows.Count} rows  ·  {r.Raw.Length:N0} bytes{(r.ContentType != null ? "  ·  " + r.ContentType : "")}";
-        _error.IsVisible = r.Error != null; _error.Text = r.Error != null ? r.Error + "\n" + r.Url : "";
+        bool offline = r.Error?.StartsWith("offline", StringComparison.Ordinal) == true;
+        string? hint = r.Error == null || offline ? null : r.HttpStatus != null || r.Error.StartsWith("no response", StringComparison.Ordinal) ? InsightsPageModel.ErrorHint(r.HttpStatus) : null;
+        _error.IsVisible = r.Error != null; _error.Text = r.Error != null ? r.Error + (hint != null ? "\n" + hint : "") + "\n" + r.Url : "";
         var cells = r.Rows.Take(MaxRows).Select(row => cols.Select(c => ResponseRows.Cell(row, c)).ToArray()).ToList();
-        string empty = r.Error != null ? "no data: " + r.Error
+        string empty = r.Error != null ? (offline ? "no data: " + r.Error + " (the app was started with --offline: the generated pages make no requests)" : "no data: " + r.Error + (hint != null ? "\n" + hint : ""))
             : r.Note != null && r.Rows.Count == 0 ? r.Note + (r.Raw.Length > 0 ? ":\n" + (r.Raw.Length > 2000 ? r.Raw[..2000] + "..." : r.Raw) : "")
-            : EmptyText(_pm.Operation);
+            : InsightsPageModel.EmptyText(_pm.Operation, r.Parameters);
         _table.Set(cols, Widths(cols, cells), cells.Select(x => new TableRow(x)).ToList(), empty);
         _tableNote.Text = r.Rows.Count > MaxRows ? $"first {MaxRows} of {r.Rows.Count:N0} rows shown; EXPORT JSON saves them all" : r.Note ?? "";
     }
-
-    static string EmptyText(CatalogOperation op) =>
-        "Elexon returned no rows for these parameters." + (ParameterDefaults.IsSettled(op) ? $" Metered data such as {string.Join(", ", op.DatasetCodes)} is published about {ParameterDefaults.SettleLagDays} days after the settlement day, so recent days are empty." : " Try a wider window or another day.");
 
     /// <summary>Column widths from the header and a sample of values, so wide tables scroll sideways rather than squeezing every column.</summary>
     static double[] Widths(string[] cols, IReadOnlyList<string[]> cells) =>

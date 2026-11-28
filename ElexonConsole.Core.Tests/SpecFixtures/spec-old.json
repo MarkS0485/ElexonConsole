@@ -1,0 +1,59 @@
+{
+  "openapi": "3.0.4",
+  "info": { "title": "Test.Api", "version": "1.0" },
+  "paths": {
+    "/a": {
+      "get": {
+        "tags": [ "Alpha" ],
+        "summary": "Alpha readings (ALPHA)",
+        "description": "Readings.<br>Up to <b>7 days</b>.",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "description": "Start", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "bmUnit", "in": "query", "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "level", "in": "query", "schema": { "enum": [ "a", "b" ], "type": "string" } },
+          { "name": "format", "in": "query", "schema": { "enum": [ "json", "csv" ], "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RowResponse" } } } } }
+      }
+    },
+    "/b": {
+      "get": {
+        "tags": [ "Beta" ],
+        "summary": "Beta (going away)",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    },
+    "/c": {
+      "get": {
+        "tags": [ "Beta" ],
+        "summary": "Gamma (unchanged)",
+        "parameters": [ { "name": "date", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } } ],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    },
+    "/e": {
+      "get": {
+        "tags": [ "Beta" ],
+        "summary": "Epsilon",
+        "description": "Old words.",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Row": {
+        "type": "object",
+        "properties": {
+          "time": { "type": "string", "format": "date-time" },
+          "value": { "type": "integer", "format": "int32", "description": "The value" },
+          "name": { "type": "string", "nullable": true }
+        }
+      },
+      "RowResponse": {
+        "type": "object",
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Row" } } }
+      }
+    }
+  }
+}
