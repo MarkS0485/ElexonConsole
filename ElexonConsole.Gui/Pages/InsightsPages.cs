@@ -88,15 +88,16 @@ public sealed class InsightsPage : IPage
     readonly Dictionary<string, Func<string?>> _readers = new(); readonly Dictionary<string, Action<string?>> _writers = new();
     readonly Button _fetch, _json, _csv; readonly ScrollViewer _descBox;
     // ---- automatic chart (drawn from the rows off the UI thread; the table keeps every row) ----
-    readonly LineChart _chart = new(); readonly ComboBox _plot = new() { MinWidth = 150 }; readonly WrapPanel _legend = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly LineChart _chart = new(); readonly ComboBox _plot = new() { MinWidth = 150 }, _show = new() { MinWidth = 110 }; readonly TextBlock _showLabel = W.Label("SHOW"); readonly WrapPanel _legend = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _chartInfo = W.T("", Ty.Caption, Pal.Muted), _noChart = W.T("", Ty.Caption, Pal.Muted); readonly Border _chartCard; readonly ChartTablePanel _split; readonly ResponseShape _specShape;
-    AutoChart? _auto; string? _value; bool _settingPlot; int _chartVersion;
+    AutoChart? _auto; string? _value, _selected; bool _settingPlot; int _chartVersion;
     InsightsResult? _result; bool _busy; int _version, _shown = -1;
 
     /// <summary>Series colours in fixed order (the app's palette; red is kept for alerts).</summary>
     static readonly IBrush[] SeriesBrushes = { Pal.Accent, Pal.Green, Pal.Amber, Pal.Magenta, Pal.Orange, new SolidColorBrush(Color.Parse("#4F7CFF")), new SolidColorBrush(Color.Parse("#FF7AB6")), new SolidColorBrush(Color.Parse("#B8C4CF")) };
 
-    public CatalogOperation Operation => _pm.Operation;
+    /// <summary>The operation as the catalog has it (the page requests it with the curation's corrections, <see cref="InsightsPageModel.Operation"/>).</summary>
+    public CatalogOperation Operation => _pm.Spec;
     public InsightsResult? Result => _result;
     /// <summary>The chart drawn for the last result (null before any result).</summary>
     public AutoChart? Chart => _auto;
@@ -126,7 +127,11 @@ public sealed class InsightsPage : IPage
         var descBtn = new ToggleButton { Content = "DESCRIPTION" }; ToolTip.SetTip(descBtn, "Show the spec's description of this endpoint");
         descBtn.IsCheckedChanged += (_, _) => _descBox.IsVisible = descBtn.IsChecked == true;
         var provenance = W.T("As published by Elexon Insights: the API's own field names, order and values", Ty.Caption, Pal.Muted);
-        var header = Kit.Frame(Kit.Stack((titleRow, 0), (endpoint, 0), (meta, 0), (urlRow, 0), (new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { descBtn, provenance } }, 0), (_descBox, 0), (_status, 0), (_error, 0)));
+        // the curation's notes: where the live API requires something its spec does not say (amber), and plain notes about the default window
+        var notes = new StackPanel { Spacing = 2 };
+        foreach (var n in _pm.PageNotes) { var t = W.Note(); t.Text = n; t.Foreground = n.StartsWith("Spec mismatch", StringComparison.Ordinal) ? Pal.Amber : Pal.Muted; ToolTip.SetTip(t, n); notes.Children.Add(t); }
+        notes.IsVisible = notes.Children.Count > 0;
+        var header = Kit.Frame(Kit.Stack((titleRow, 0), (endpoint, 0), (meta, 0), (urlRow, 0), (new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { descBtn, provenance } }, 0), (_descBox, 0), (notes, 0), (_status, 0), (_error, 0)));
         ToolTip.SetTip(_url, "The request this page makes (format=json); the CSV export uses format=csv");
 
         // ---- parameter bar ----
@@ -149,8 +154,12 @@ public sealed class InsightsPage : IPage
         _specShape = ResponseShape.Of(op);
         _plot.SelectionChanged += (_, _) => { if (!_settingPlot && _plot.SelectedItem is string v && v != _auto?.Value) { _value = v; Rechart(); } };
         ToolTip.SetTip(_plot, "The numeric column to plot");
+        _show.SelectionChanged += (_, _) => { if (!_settingPlot && _show.SelectedItem is string v && v != _auto?.Selected) { _selected = v; Rechart(); } };
+        ToolTip.SetTip(_show, "The rows mix quantities of different units: the chart draws one at a time");
+        _show.IsVisible = false; _showLabel.IsVisible = false; _showLabel.Margin = new Thickness(8, 0, 0, 0); _showLabel.VerticalAlignment = VerticalAlignment.Center;
         var chartTop = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) }, ColumnSpacing = 8 };
-        chartTop.Children.Add(W.Label("PLOT")); Grid.SetColumn(_plot, 1); chartTop.Children.Add(_plot); _legend.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(_legend, 2); chartTop.Children.Add(_legend);
+        var picks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _plot, _showLabel, _show } };
+        chartTop.Children.Add(W.Label("PLOT")); Grid.SetColumn(picks, 1); chartTop.Children.Add(picks); _legend.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(_legend, 2); chartTop.Children.Add(_legend);
         _chartCard = Kit.Card("Chart", Kit.Stack((chartTop, 0), (_chart, 1), (_chartInfo, 0)), "drawn from the rows; times in UK local time");
         _chartCard.IsVisible = false;
         _split = new ChartTablePanel(_chartCard, table);
@@ -159,21 +168,19 @@ public sealed class InsightsPage : IPage
     }
 
     /// <summary>Builds the chart for a result off the UI thread (tens of thousands of rows are fine: the drawing is downsampled, the table is not).</summary>
-    static (ResponseShape? Shape, AutoChart Chart) BuildChart(CatalogOperation op, InsightsResult r, string? value)
+    static AutoChart BuildChart(CatalogOperation op, InsightsResult r, string? value, string? selected)
     {
-        if (!r.Ok) return (null, AutoChart.None("no data"));
-        if (r.Rows.Count == 0) return (null, AutoChart.None("no rows to chart"));
-        try { var s = ResponseShape.Of(op, r.Rows, r.Columns); return (s, AutoChart.Build(s, r.Rows, value)); }
-        catch (Exception e) { return (null, AutoChart.None("the chart could not be built: " + e.Message)); }
+        try { return CuratedChart.Build(op, r, value, selected); }   // the operation's curated chart, else the automatic one
+        catch (Exception e) { return AutoChart.None("the chart could not be built: " + e.Message); }
     }
 
     void Rechart()
     {
         if (_result is not { } r) return;
-        int v = ++_chartVersion; var value = _value;
+        int v = ++_chartVersion; var value = _value; var selected = _selected;
         _ = Task.Run(() =>
         {
-            var (_, c) = BuildChart(_pm.Operation, r, value);
+            var c = BuildChart(_pm.Operation, r, value, selected);
             Dispatcher.UIThread.Post(() => { if (v != _chartVersion || !ReferenceEquals(r, _result)) return; _auto = c; ShowChart(); });
         });
     }
@@ -181,28 +188,44 @@ public sealed class InsightsPage : IPage
     void ShowChart()
     {
         var c = _auto;
-        bool on = c is { Kind: not AutoChartKind.None };
-        _chartCard.IsVisible = on; _chart.IsVisible = on;   // the layout check looks at every chart that is visible itself
-        if (!on)
+        bool on = c is { Kind: not AutoChartKind.None }, picker = c?.Select != null;
+        // the chart card stays up when the rows are drawn one value at a time, so another value can be picked even when this one has nothing to draw
+        _chartCard.IsVisible = on || picker; _chart.IsVisible = on || picker;   // the layout check looks at every chart that is visible itself
+        _chart.RefLines = on ? c!.Refs.Select(x => (x.Value, x.Label, (IBrush)Pal.Muted)).ToList() : Array.Empty<(double, string, IBrush)>();
+        if (c != null)
         {
-            string why = c?.Reason ?? (_specShape.NoChartReason is { } sr ? sr + " (from the spec's columns)" : _busy ? "drawn when the data arrives" : "drawn when the response has a time axis or categories and a numeric column");
-            _noChart.Text = (c == null && _specShape.NoChartReason == null ? "chart: " : "no chart: ") + why; _noChart.IsVisible = true; ToolTip.SetTip(_noChart, _noChart.Text);
-            _chart.SetEmpty(why); return;
+            _settingPlot = true;
+            try
+            {
+                if (!_plot.Items.Cast<object>().Select(o => (string)o).SequenceEqual(c.NumericChoices)) { _plot.Items.Clear(); foreach (var n in c.NumericChoices) _plot.Items.Add(n); }
+                _plot.SelectedItem = c.Value; _plot.IsEnabled = c.NumericChoices.Count > 1;
+                _show.IsVisible = picker; _showLabel.IsVisible = picker;
+                if (picker)
+                {
+                    _showLabel.Text = c.Select!.ToUpperInvariant();
+                    if (!_show.Items.Cast<object>().Select(o => (string)o).SequenceEqual(c.SelectChoices)) { _show.Items.Clear(); foreach (var n in c.SelectChoices) _show.Items.Add(n); }
+                    _show.SelectedItem = c.Selected;
+                }
+            }
+            finally { _settingPlot = false; }
+        }
+        if (!on || c == null)
+        {
+            string why = c?.Reason ?? (_pm.View.Chart is { Kind: "none" } nc ? nc.Reason ?? "not charted" : _specShape.NoChartReason is { } sr ? sr + " (from the spec's columns)" : _busy ? "drawn when the data arrives" : "drawn when the response has a time axis or categories and a numeric column");
+            if (picker) why = $"{c!.Select} {c.Selected}: {why}";
+            _noChart.Text = (c == null && _specShape.NoChartReason == null && _pm.View.Chart is not { Kind: "none" } ? "chart: " : "no chart: ") + why; _noChart.IsVisible = true; ToolTip.SetTip(_noChart, _noChart.Text);
+            _chart.SetEmpty(why); _legend.Children.Clear(); _chartInfo.Text = picker ? $"{c!.SelectChoices.Count} {c.Select} values in the rows; pick one above" : ""; return;
         }
         _noChart.IsVisible = false;
-        _settingPlot = true;
-        try
-        {
-            if (!_plot.Items.Cast<object>().Select(o => (string)o).SequenceEqual(c!.NumericChoices)) { _plot.Items.Clear(); foreach (var n in c.NumericChoices) _plot.Items.Add(n); }
-            _plot.SelectedItem = c.Value; _plot.IsEnabled = c.NumericChoices.Count > 1;
-        }
-        finally { _settingPlot = false; }
-        var kind = c.Kind switch { AutoChartKind.Step => SeriesKind.Steps, AutoChartKind.Bar => SeriesKind.Bars, _ => SeriesKind.Line };
-        var series = c.Series.Select((s, i) => new ChartSeries("", SeriesBrushes[i % SeriesBrushes.Length], s.Points, kind, c.Kind == AutoChartKind.Bar ? 1 : c.HoldMinutes)).ToList();
-        var vals = c.Series.SelectMany(s => s.Points).Select(p => p.V).ToList();
+        var kind = c.Kind switch { AutoChartKind.Step => SeriesKind.Steps, AutoChartKind.Bar => SeriesKind.Bars, AutoChartKind.Stacked => SeriesKind.Band, AutoChartKind.Dots => SeriesKind.Dots, _ => SeriesKind.Line };
+        var series = c.Series.Select((s, i) => new ChartSeries("", SeriesBrushes[i % SeriesBrushes.Length], s.Points, kind, c.Kind == AutoChartKind.Bar ? 1 : c.HoldMinutes, s.Lower)).ToList();
+        // a stacked series with negative values also has a band below zero, in the same colour
+        series.AddRange(c.Series.Select((s, i) => (s, i)).Where(x => x.s.NegTop != null).Select(x => new ChartSeries("", SeriesBrushes[x.i % SeriesBrushes.Length], x.s.NegTop!, SeriesKind.Band, c.HoldMinutes, x.s.NegLower)));
+        if (c.Kind == AutoChartKind.Stacked) series.Reverse();   // draw the top band first so each band's edge line sits on the one above it
+        var vals = series.SelectMany(s => s.Lower != null ? s.Pts.Concat(s.Lower) : s.Pts).Select(p => p.V).ToList();
         double lo = vals.Min(), hi = vals.Max();
         double? ylo = null, yhi = null;
-        if (c.Kind == AutoChartKind.Bar) { ylo = Math.Min(0, lo); yhi = Math.Max(0, hi); double pad = (yhi.Value - ylo.Value) * 0.06; if (ylo < 0) ylo -= pad; yhi += pad; if (yhi - ylo < 1e-9) { yhi += 1; } }
+        if (c.Kind is AutoChartKind.Bar or AutoChartKind.Stacked) { ylo = Math.Min(0, lo); yhi = Math.Max(0, hi); double pad = (yhi.Value - ylo.Value) * 0.06; if (ylo < 0) ylo -= pad; yhi += pad; if (yhi - ylo < 1e-9) { yhi += 1; } }
         double range = Math.Max(1e-9, (yhi ?? hi) - (ylo ?? lo)); double step = range / 4; int dec = step >= 10 ? 0 : step >= 1 ? 1 : Math.Clamp((int)Math.Ceiling(-Math.Log10(step)) + 1, 1, 4);
         _chart.Set(c.Value ?? "", c.Value + (c.Key != null ? $" by {c.Key}" : ""), series, 0, c.X1, c.Ticks, ylo, yhi, v => v.ToString(dec == 0 ? "N0" : "N" + dec, CultureInfo.InvariantCulture));
         _legend.Children.Clear();
@@ -308,13 +331,13 @@ public sealed class InsightsPage : IPage
     {
         var b = _pm.Request();
         if (!b.Ok) { _result = null; _busy = false; _version++; RenderError("cannot build the request: " + string.Join("; ", b.Errors), b.Url); _auto = AutoChart.None("no data"); ShowChart(); return; }
-        int v = ++_version; _busy = true; var req = _pm.ToRequest(); var src = _m.Insights; var value = _value; int cv = ++_chartVersion;
+        int v = ++_version; _busy = true; var req = _pm.ToRequest(); var src = _m.Insights; var value = _value; var selected = _selected; int cv = ++_chartVersion;
         _ = Task.Run(async () =>
         {
             InsightsResult r;
             try { r = await src.FetchAsync(req, CancellationToken.None); }
             catch (Exception e) { r = new InsightsResult(req.Operation.Id, req.Values, b.Url, DateTime.UtcNow, null, null, "", src.Name, e.Message, null, Array.Empty<System.Text.Json.JsonElement>(), req.Operation.Columns.Select(c => c.Name).ToList()); }
-            var (_, chart) = BuildChart(req.Operation, r, value);   // off the UI thread, with the fetch
+            var chart = BuildChart(req.Operation, r, value, selected);   // off the UI thread, with the fetch
             Dispatcher.UIThread.Post(() => { if (v != _version) return; _result = r; _busy = false; if (cv == _chartVersion) _auto = chart; Render(); ShowChart(); if (cv != _chartVersion) Rechart(); });
         });
         _auto = null; Render(); ShowChart();

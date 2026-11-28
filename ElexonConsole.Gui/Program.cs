@@ -111,10 +111,10 @@ public static class Program
                 {
                     var p = w.SmokeRefetchInsights(op, 15000); var r = p.Result; var c = p.Chart; fxOps.Add(op);
                     if (r is not { Ok: true } || r.Source != fx.Name) { problems.Add($"Insights fixture {op.Id}: expected the recorded response, got {r?.Error ?? r?.Source ?? "no result"}"); continue; }
-                    var expect = ElexonConsole.Insights.AutoChart.Build(ElexonConsole.Insights.ResponseShape.Of(op, r.Rows, r.Columns), r.Rows);
+                    var expect = ElexonConsole.Insights.CuratedChart.Build(op, r);   // the curated chart where InsightsViews.json has one, else the automatic chart
                     if (c == null) problems.Add($"Insights fixture {op.Id}: no chart built");
                     else if (c.Kind != expect.Kind) problems.Add($"Insights fixture {op.Id}: chart {c.Kind}, expected {expect.Kind}");
-                    else if (c.Kind != ElexonConsole.Insights.AutoChartKind.None && p.DrawnSeries != c.Series.Count) problems.Add($"Insights fixture {op.Id}: {p.DrawnSeries} series drawn of {c.Series.Count}");
+                    else if (c.Kind != ElexonConsole.Insights.AutoChartKind.None && p.DrawnSeries != c.Series.Count + c.Series.Count(x => x.NegTop != null)) problems.Add($"Insights fixture {op.Id}: {p.DrawnSeries} series drawn of {c.Series.Count} (+ one below zero per stacked series with negative values)");
                     else if (c.Kind == ElexonConsole.Insights.AutoChartKind.None && p.NoChartText.Length == 0) problems.Add($"Insights fixture {op.Id}: no chart and no line saying why");
                     if (c is { Kind: not ElexonConsole.Insights.AutoChartKind.None }) charted++;
                     Console.WriteLine($"insights-fixture {op.Id}: {r.Rows.Count} rows -> {(c == null ? "none" : $"{c.Kind} {c.Value} {(c.Key != null ? "by " + c.Key + " " : "")}{c.Series.Count} series {c.PointsDrawn} points{(c.Reason != null ? " (" + c.Reason + ")" : "")}; {c.Note}")}");

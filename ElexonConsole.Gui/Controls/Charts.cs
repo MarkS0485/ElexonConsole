@@ -7,10 +7,12 @@ using ElexonConsole.UI;
 
 namespace ElexonConsole.Gui.Controls;
 
-public enum SeriesKind { Line, Dots, Bars, Steps, Area, Dash }
+public enum SeriesKind { Line, Dots, Bars, Steps, Area, Dash, Band }
 
-/// <summary>One series of a <see cref="LineChart"/>. <paramref name="Hold"/> is how far along X a point's value extends (bars and steps).</summary>
-public sealed record ChartSeries(string Name, IBrush Brush, IReadOnlyList<ChartPt> Pts, SeriesKind Kind = SeriesKind.Line, double Hold = 0);
+/// <summary>One series of a <see cref="LineChart"/>. <paramref name="Hold"/> is how far along X a point's value extends (bars and steps; a negative hold on
+/// steps holds each value until the next point, the last until the end of the axis). A <see cref="SeriesKind.Band"/> fills between <paramref name="Lower"/>
+/// (its bottom edge, at the same X values) and <paramref name="Pts"/> (its top edge): one layer of a stacked area, stepped when Hold is positive.</summary>
+public sealed record ChartSeries(string Name, IBrush Brush, IReadOnlyList<ChartPt> Pts, SeriesKind Kind = SeriesKind.Line, double Hold = 0, IReadOnlyList<ChartPt>? Lower = null);
 
 /// <summary>The one chart style, drawn with Avalonia's drawing primitives (no chart library) to sit inside a card, which carries the title: the unit as a small muted caption
 /// top left, the legend top right, hairline gridlines, muted axis labels, 1.6 px lines and a soft area fill under area series.</summary>
@@ -60,7 +62,7 @@ public sealed class LineChart : Control
             }
         double T = 0;
         if (Unit.Length > 0 || lx < r.Width) { var u = Ft(Unit, Ty.Caption, Pal.Muted, true); if (Unit.Length > 0) ctx.DrawText(u, new Point(0, 0)); T = u.Height + 8; }
-        var all = Series.SelectMany(s => s.Pts).ToList();
+        var all = Series.SelectMany(s => s.Lower != null ? s.Pts.Concat(s.Lower) : s.Pts).ToList();
         if (all.Count == 0 || X1 <= X0) { ctx.DrawText(Ft(Empty, Ty.Caption, Pal.Muted), new Point(0, T + 4)); return; }
         double lo = YLo ?? all.Min(p => p.V), hi = YHi ?? all.Max(p => p.V);
         foreach (var rl in RefLines) { lo = Math.Min(lo, rl.Y); hi = Math.Max(hi, rl.Y); }
@@ -129,11 +131,27 @@ public sealed class LineChart : Control
                     case SeriesKind.Dots:
                         foreach (var p in pts) ctx.DrawEllipse(s.Brush, null, new Point(PX(p.X), PY(p.V)), 3, 3);
                         break;
+                    case SeriesKind.Band:
+                        {
+                            var lower = (s.Lower ?? Array.Empty<ChartPt>()).OrderBy(p => p.X).ToList(); if (lower.Count != pts.Count) break;
+                            // the outline: the top edge left to right, then the bottom edge back; a stepped band holds each value for Hold along X
+                            IEnumerable<Point> Edge(IReadOnlyList<ChartPt> e) => s.Hold > 0
+                                ? e.SelectMany(p => new[] { new Point(PX(p.X), PY(p.V)), new Point(PX(p.X + s.Hold), PY(p.V)) })
+                                : e.Select(p => new Point(PX(p.X), PY(p.V)));
+                            var top = Edge(pts).ToList(); var bottom = Edge(lower).Reverse().ToList();
+                            var g = new StreamGeometry();
+                            using (var c = g.Open()) { c.BeginFigure(top[0], true); foreach (var q in top.Skip(1).Concat(bottom)) c.LineTo(q); c.EndFigure(true); }
+                            ctx.DrawGeometry(s.Brush is ISolidColorBrush bs ? new SolidColorBrush(bs.Color, 0.72) : s.Brush, null, g);
+                            var edge = new StreamGeometry();
+                            using (var c = edge.Open()) { c.BeginFigure(top[0], false); foreach (var q in top.Skip(1)) c.LineTo(q); c.EndFigure(false); }
+                            ctx.DrawGeometry(null, new Pen(s.Brush, 1, lineJoin: PenLineJoin.Round), edge);
+                            break;
+                        }
                     case SeriesKind.Steps:
                         for (int i = 0; i < pts.Count; i++)
                         {
-                            var p = pts[i]; double hold = s.Hold > 0 ? s.Hold : 1, y = PY(p.V); ctx.DrawLine(pen, new Point(PX(p.X), y), new Point(PX(p.X + hold), y));
-                            if (i + 1 < pts.Count && Math.Abs(pts[i + 1].X - (p.X + hold)) < hold * 0.01) ctx.DrawLine(new Pen(s.Brush, 1, lineCap: PenLineCap.Round), new Point(PX(p.X + hold), y), new Point(PX(p.X + hold), PY(pts[i + 1].V)));
+                            var p = pts[i]; double hold = s.Hold > 0 ? s.Hold : s.Hold < 0 ? (i + 1 < pts.Count ? pts[i + 1].X : X1) - p.X : 1, y = PY(p.V); ctx.DrawLine(pen, new Point(PX(p.X), y), new Point(PX(p.X + hold), y));
+                            if (i + 1 < pts.Count && Math.Abs(pts[i + 1].X - (p.X + hold)) <= Math.Max(hold * 0.01, 1e-9)) ctx.DrawLine(new Pen(s.Brush, 1, lineCap: PenLineCap.Round), new Point(PX(p.X + hold), y), new Point(PX(p.X + hold), PY(pts[i + 1].V)));
                         }
                         break;
                     case SeriesKind.Bars:

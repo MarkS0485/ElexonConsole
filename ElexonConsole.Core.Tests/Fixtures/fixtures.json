@@ -114,6 +114,27 @@
                          "trimmed":  ""
                      },
                      {
+                         "file":  "SOSOPRICES.json",
+                         "operation":  "GET /soso/prices",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/soso/prices?from=2026-11-28T10:00:00Z&to=2026-11-28T12:00:00Z&format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "DYNAMIC.json",
+                         "operation":  "GET /balancing/dynamic",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/balancing/dynamic?bmUnit=2__HFLEX001&snapshotAt=2026-11-27T15:00:00Z&until=2026-11-28T15:00:00Z&format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "LOLPDRMEVO.json",
+                         "operation":  "GET /lolpdrm/forecast/evolution",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/lolpdrm/forecast/evolution?from=2026-11-28T03:00:00Z&to=2026-11-28T15:00:00Z&format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
                          "file":  "HEALTH.json",
                          "operation":  "GET /health",
                          "url":  "https://data.elexon.co.uk/bmrs/api/v1/health",

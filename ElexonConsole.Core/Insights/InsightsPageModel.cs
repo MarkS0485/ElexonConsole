@@ -11,18 +11,26 @@ public sealed record ParamField(CatalogParameter Parameter, ParamKind Kind, stri
 /// the entered values, starting from <see cref="ParameterDefaults"/>. The desktop page binds to this; tests build one for every operation.</summary>
 public sealed class InsightsPageModel
 {
+    /// <summary>The operation as the page uses it: the spec's, with the curation's parameter corrections (<see cref="InsightsViews.Effective(CatalogOperation)"/>).</summary>
     public CatalogOperation Operation { get; }
+    /// <summary>The operation exactly as the catalog (the spec) has it.</summary>
+    public CatalogOperation Spec { get; }
+    /// <summary>The curation that applies (window, corrections, notes, chart); empty for an operation without an entry.</summary>
+    public ResolvedView View { get; }
     public IReadOnlyList<ParamField> Fields { get; }
     public Dictionary<string, string?> Values { get; private set; }
 
     public InsightsPageModel(CatalogOperation op, DateTime nowUtc)
     {
-        Operation = op;
-        Fields = op.Parameters.Where(p => ParamKinds.Of(p) != ParamKind.Format).Select(p => new ParamField(p, ParamKinds.Of(p), Hint(p))).ToList();
+        Spec = op; View = InsightsViews.For(op); Operation = InsightsViews.Effective(op, View);
+        Fields = Operation.Parameters.Where(p => ParamKinds.Of(p) != ParamKind.Format).Select(p => new ParamField(p, ParamKinds.Of(p), Hint(p))).ToList();
         Values = ParameterDefaults.For(op, nowUtc);
     }
 
-    public void Reset(DateTime nowUtc) => Values = ParameterDefaults.For(Operation, nowUtc);
+    /// <summary>Lines shown on the page for the curation: each place where the live API requires something its spec does not say, then plain notes.</summary>
+    public IReadOnlyList<string> PageNotes => View.Mismatches.Select(m => "Spec mismatch: " + m).Concat(View.Notes).ToList();
+
+    public void Reset(DateTime nowUtc) => Values = ParameterDefaults.For(Spec, nowUtc);
 
     /// <summary>The JSON request shown on the page and fetched.</summary>
     public BuiltRequest Request() => RequestBuilder.Build(Operation, Values, Operation.Formats.Contains("json") ? "json" : null);

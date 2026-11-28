@@ -303,6 +303,32 @@ dataset code, path and summary. Every page has the same layout, built from the o
   with nothing to chart says why in one line;
 - EXPORT JSON saves the last response exactly as published; EXPORT CSV fetches the API's own `format=csv`.
 
+**Curation** (`ElexonConsole.Core/Insights/InsightsViews.json`, embedded). Per-operation entries change only the request a
+page opens on and how its chart is drawn; rows are always shown as published. Each entry records the live evidence for
+it (`why`).
+
+- *Default windows.* Every page opens on the smallest window that still shows a picture, aiming at no more than about
+  5,000 rows and 2 MB, and never wider than the operation's documented limit (the spec's `x-max-day-range` and the
+  limits stated in its descriptions, plus limits the live API enforces without documenting them). Where one settlement
+  day or period is the smallest unit an endpoint offers, it opens on that unit. Examples: BOALF 2 hours (24 hours was
+  22,000 rows); weekly availability evolution `level=total` (no level was 480,000 rows, 80 MB); margin and surplus
+  evolution `range=52W`; UOU2T3YW and UOU2T14D one fuel type; AGWS, DGWS and AGPT 3 days, yearly datasets a year,
+  WATL 14 days, MATL 62 days of publications (24 hours was empty); settlement-period reports two hours back (the
+  current period has no settlement data yet), TUDM 8 days, QAS 27 days, load shapes 4 days, settlement market reports
+  8 days back (published after settlement). The page notes say so.
+- *Spec mismatches.* Where the live API requires something its spec does not say, the page adds or marks the
+  parameter and shows an amber "Spec mismatch" line: `/lolpdrm/forecast/evolution` and `/demand/total/actual` need
+  `from` and `to` (the spec lists none), `/reference/bmunits` needs `partyIds` (optional in the spec), `/datasets/B1610`
+  needs `settlementDate` or `publishDate`, `/remit/revisions` needs one of `mrid` and `messageId`, and
+  `/datasets/LOLPDRM` refuses more than 12 hours.
+- *Charts.* FUELINST, FUELHH, AGWS, DGWS and AGPT are stacked areas (a generation mix: largest band at the bottom,
+  the smallest fuel types as one "other" band, negative values such as exports and pumping stacked below zero);
+  FREQ has 50 Hz and 49.8 / 50.2 Hz reference lines; system prices, MID, NDF/TSDF, INDO/ITSDO and NETBSAD are steps;
+  SOSO prices and DISBSAD actions are one dot per row (many share a time); the `/balancing/dynamic` endpoints draw one
+  dataset at a time (a SHOW picker), since their datasets have different units; loss-of-load forecasts are one line per
+  forecast horizon; REMIT is bars of unavailable capacity by asset; BOD and system warnings are not charted, with the
+  reason shown. Bars are never drawn when several rows share a category without a publish time to pick the latest.
+
 A page fetches when it is first opened and on REFRESH (or REFRESH NOW) only; generated pages never poll. With
 `--offline` they make no requests. `--smoke` lays out one generated page per tag (offline) at the three sizes with the
 same checks; `--smoke --insights-live` makes those pages fetch live (a manual check; CI does not use it). `--smoke` also

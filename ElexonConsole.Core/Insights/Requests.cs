@@ -148,34 +148,57 @@ public static class ParameterDefaults
         return null;
     }
 
+    /// <summary>The starting values for an operation's page. The curation (<see cref="InsightsViews"/>) is applied: its window replaces the general one (and is
+    /// used even when the window's parameters are optional), its values are set last, and parameters the live API requires although the spec does not say so
+    /// are filled like required ones.</summary>
     public static Dictionary<string, string?> For(CatalogOperation op, DateTime nowUtc)
     {
+        var view = InsightsViews.For(op); op = InsightsViews.Effective(op, view); var win = view.Window;
         var v = new Dictionary<string, string?>();
         nowUtc = new DateTime(nowUtc.Ticks - nowUtc.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc);   // whole minutes
         bool heavy = IsHeavy(op), settled = IsSettled(op);
-        var anchorUtc = settled ? nowUtc.AddDays(-SettleLagDays) : nowUtc;
+        double lagHours = (win?.LagDays is { } ld ? ld * 24.0 : settled ? SettleLagDays * 24.0 : 0) + (win?.LagHours ?? 0);
+        var anchorUtc = nowUtc.AddHours(-lagHours);
         var (today, period) = SettlementTime.At(anchorUtc);
         var names = op.Parameters.Select(p => p.Name).ToHashSet();
-        // a heavy dataset whose window is all optional still gets one (the API's own default can be very large): the first pair in the harvester's priority order
+        bool IsWindowKind(CatalogParameter q) => ParamKinds.Of(q) is ParamKind.Date or ParamKind.DateTime;
+        bool HasPair(string f, string t) => names.Contains(f) && names.Contains(t) && op.Parameters.Where(q => q.Name == f || q.Name == t).All(IsWindowKind);
+        // the window that is filled even when optional: the curation's (its named pair, else a required pair, else the harvester's order), or for a heavy
+        // dataset whose window is all optional the first pair in the harvester's order (the API's own default can be very large)
         var forced = new HashSet<string>();
-        if (heavy && !op.Parameters.Any(q => q.Required && ParamKinds.Of(q) is ParamKind.Date or ParamKind.DateTime))
-            foreach (var (f, t) in WindowPriority) if (names.Contains(f) && names.Contains(t)) { forced.Add(f); forced.Add(t); break; }
+        if (win != null)
+        {
+            (string, string)? pick = null;
+            if (win.Pair != null && PairOf(win.Pair) is { } wp && HasPair(wp.From, wp.To)) pick = wp;
+            pick ??= op.Parameters.Where(q => q.Required && IsWindowKind(q)).Select(q => PairOf(q.Name)).FirstOrDefault(pp => pp is { } x && HasPair(x.From, x.To));
+            if (pick == null) foreach (var (f, t) in WindowPriority.Concat(Pairs)) if (HasPair(f, t)) { pick = (f, t); break; }
+            pick ??= op.Parameters.Select(q => PairOf(q.Name)).FirstOrDefault(pp => pp is { } x && HasPair(x.From, x.To));
+            if (pick is { } pk) { forced.Add(pk.Item1); forced.Add(pk.Item2); }
+        }
+        else if (heavy && !op.Parameters.Any(q => q.Required && IsWindowKind(q)))
+            foreach (var (f, t) in WindowPriority) if (HasPair(f, t)) { forced.Add(f); forced.Add(t); break; }
+        double span = win?.SpanHours ?? (heavy ? 1 : 24);
+        int days = Math.Max(1, (int)Math.Ceiling(span / 24 - 1e-9));
+        bool dateSet = forced.Count > 0 || op.Parameters.Any(q => q.Required && IsWindowKind(q));
         var floorHalf = new DateTime(anchorUtc.Year, anchorUtc.Month, anchorUtc.Day, anchorUtc.Hour, anchorUtc.Minute >= 30 ? 30 : 0, 0, DateTimeKind.Utc);
+        int cur = Math.Min(period, SettlementTime.PeriodsInDay(today));
         foreach (var p in op.Parameters)
         {
             var kind = ParamKinds.Of(p);
             if (kind == ParamKind.Format) { v[p.Name] = p.Enum!.Contains("json") ? "json" : p.Required ? p.Enum![0] : null; continue; }
             var pair = PairOf(p.Name); bool isPair = pair is { } pr && names.Contains(pr.From) && names.Contains(pr.To); bool isFrom = isPair && pair!.Value.From == p.Name;
-            // a heavy dataset's optional period window is narrowed to the current period when its date window is set
-            bool heavyPeriods = heavy && kind == ParamKind.SettlementPeriod && isPair && (forced.Count > 0 || op.Parameters.Any(q => q.Required && ParamKinds.Of(q) is ParamKind.Date or ParamKind.DateTime));
-            if (!p.Required && !heavyPeriods && !forced.Contains(p.Name)) { v[p.Name] = null; continue; }
+            // an optional period window is narrowed (to the current period for a heavy dataset, to the curation's last N periods) when the date window is set
+            int? periods = win?.Periods ?? (heavy ? 1 : null);
+            bool narrowPeriods = periods != null && kind == ParamKind.SettlementPeriod && isPair && dateSet;
+            if (!p.Required && !narrowPeriods && !forced.Contains(p.Name)) { v[p.Name] = null; continue; }
+            bool dayLike = kind == ParamKind.Date || (kind == ParamKind.DateTime && p.Name.StartsWith("settlementDate", StringComparison.Ordinal));   // a settlement day, typed date-time by the spec
             string? val = kind switch
             {
-                ParamKind.Date => RequestBuilder.Date(today),
-                ParamKind.DateTime when p.Name.StartsWith("settlementDate", StringComparison.Ordinal) => RequestBuilder.Date(today),   // a settlement day, typed date-time by the spec
-                ParamKind.DateTime when isPair => RequestBuilder.DateTimeUtc(isFrom ? (heavy ? anchorUtc.AddHours(-1) : anchorUtc.AddHours(-24)) : anchorUtc),
+                _ when dayLike => RequestBuilder.Date(isPair && isFrom ? today.AddDays(1 - days) : today),
+                ParamKind.DateTime when isPair => RequestBuilder.DateTimeUtc(isFrom ? anchorUtc.AddHours(-span) : anchorUtc),
                 ParamKind.DateTime => RequestBuilder.DateTimeUtc(floorHalf),
-                ParamKind.SettlementPeriod when heavyPeriods || !isPair => Math.Min(period, SettlementTime.PeriodsInDay(today)).ToString(CultureInfo.InvariantCulture),
+                ParamKind.SettlementPeriod when narrowPeriods => (isFrom ? Math.Max(1, cur - periods!.Value + 1) : cur).ToString(CultureInfo.InvariantCulture),
+                ParamKind.SettlementPeriod when !isPair => cur.ToString(CultureInfo.InvariantCulture),
                 ParamKind.SettlementPeriod => isFrom ? "1" : SettlementTime.PeriodsInDay(today).ToString(CultureInfo.InvariantCulture),
                 ParamKind.Integer => IntegerDefault(p, today),
                 ParamKind.Enum => p.Example?.FirstOrDefault(e => p.Enum!.Contains(e)) ?? p.Enum![0],
@@ -185,7 +208,25 @@ public static class ParameterDefaults
             if (p.IsArray && kind is ParamKind.Enum && p.Example is { Count: > 0 } ae) val = string.Join(",", ae.Where(e => p.Enum!.Contains(e)).DefaultIfEmpty(p.Enum![0]));
             v[p.Name] = val;
         }
+        foreach (var (k, val) in view.Values)
+            if (names.Contains(k)) v[k] = string.IsNullOrWhiteSpace(val) ? null : Token(val, op.Parameters.First(p => p.Name == k), anchorUtc, cur) ?? val;
         return v;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex TokenRx = new(@"^\{(now|today|period)(?:([+-]\d+(?:\.\d+)?)([hd]))?\}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A curated value relative to the anchor time (now, moved back by the window's lag): {now}, {now-24h}, {now+2d}, {today}, {today-1d}, {period}
+    /// (the anchor's settlement period). Times are sent as UTC, days as UK settlement days. Null when the value is not a token (it is used as written).</summary>
+    public static string? Token(string value, CatalogParameter p, DateTime anchorUtc, int period)
+    {
+        var m = TokenRx.Match(value.Trim()); if (!m.Success) return null;
+        double n = m.Groups[2].Success ? double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+        if (m.Groups[1].Value == "period") return period.ToString(CultureInfo.InvariantCulture);
+        bool days = m.Groups[3].Value == "d";
+        if (m.Groups[1].Value == "today") return RequestBuilder.Date(SettlementTime.LocalDate(anchorUtc).AddDays(days ? (int)n : (int)Math.Floor(n / 24)));   // whole UK days
+        var t = days ? anchorUtc.AddDays(n) : anchorUtc.AddHours(n);
+        bool day = ParamKinds.Of(p) == ParamKind.Date || p.Name.StartsWith("settlementDate", StringComparison.Ordinal);
+        return day ? RequestBuilder.Date(SettlementTime.LocalDate(t)) : RequestBuilder.DateTimeUtc(t);
     }
 
     static string IntegerDefault(CatalogParameter p, DateOnly today)

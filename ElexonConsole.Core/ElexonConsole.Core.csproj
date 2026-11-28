@@ -14,5 +14,7 @@
   <!-- Every Elexon Insights API operation, generated from spec/elexon_spec.json by ElexonConsole.CatalogGen (see spec/README.md). -->
   <ItemGroup>
     <EmbeddedResource Include="Insights\ApiCatalog.json" LogicalName="ElexonConsole.Insights.ApiCatalog.json" />
+    <!-- Hand-written per-operation curation of the generic pages (default windows, spec corrections, charts); see InsightsViews.cs. -->
+    <EmbeddedResource Include="Insights\InsightsViews.json" LogicalName="ElexonConsole.Insights.InsightsViews.json" />
   </ItemGroup>
 </Project>

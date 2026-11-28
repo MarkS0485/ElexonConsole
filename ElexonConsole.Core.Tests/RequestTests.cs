@@ -38,7 +38,8 @@ public class PageModelTests
             foreach (var p in op.Parameters.Where(p => p.Required && p.In == "query")) Assert.Contains(b.Query, q => q.Name == p.Name);
             if (op.Formats.Contains("json")) Assert.Contains(("format", "json"), b.Query);
             Assert.DoesNotContain(m.Fields, f => f.Kind == ParamKind.Format);
-            Assert.Equal(op.Parameters.Count(p => ParamKinds.Of(p) != ParamKind.Format), m.Fields.Count);
+            Assert.Equal(m.Operation.Parameters.Count(p => ParamKinds.Of(p) != ParamKind.Format), m.Fields.Count);   // the spec's parameters plus any the curation adds
+            foreach (var p in m.Operation.Parameters.Where(p => p.Required && p.In == "query")) Assert.Contains(b.Query, q => q.Name == p.Name);
             foreach (var (n, v) in b.Query.Where(q => op.Parameters.Any(p => p.Name == q.Name && ParamKinds.Of(p) == ParamKind.SettlementPeriod)))
             {
                 int sp = int.Parse(v);
@@ -194,7 +195,7 @@ public class DefaultsTests
     [Fact]
     public void Current_period_and_local_day_follow_the_uk_clock()
     {
-        var op = ApiCatalog.Find("GET /balancing/settlement/system-prices/{settlementDate}/{settlementPeriod}")!;
+        var op = ApiCatalog.Find("GET /balancing/settlement/market-depth/{settlementDate}/{settlementPeriod}")!;   // not curated: today and the current period
         var v = ParameterDefaults.For(op, new DateTime(2026, 10, 25, 23, 40, 0, DateTimeKind.Utc));   // 23:40 GMT on the 50-period day
         Assert.Equal("2026-10-25", v["settlementDate"]);
         Assert.Equal("50", v["settlementPeriod"]);
@@ -208,8 +209,10 @@ public class DefaultsTests
     public void Date_time_windows_are_the_last_24_hours_and_heavy_datasets_one_hour()
     {
         var now = new DateTime(2026, 11, 28, 14, 7, 0, DateTimeKind.Utc);
-        var boalf = ParameterDefaults.For(ApiCatalog.Find("GET /datasets/BOALF/stream")!, now);
-        Assert.Equal("2026-11-27T14:07:00Z", boalf["from"]); Assert.Equal("2026-11-28T14:07:00Z", boalf["to"]);
+        var mid = ParameterDefaults.For(ApiCatalog.Find("GET /datasets/MID/stream")!, now);   // no curated window: the general 24 hours
+        Assert.Equal("2026-11-27T14:07:00Z", mid["from"]); Assert.Equal("2026-11-28T14:07:00Z", mid["to"]);
+        var boalf = ParameterDefaults.For(ApiCatalog.Find("GET /datasets/BOALF/stream")!, now);   // curated: 24 hours was 22,000 rows, so 2 hours
+        Assert.Equal("2026-11-28T12:07:00Z", boalf["from"]); Assert.Equal("2026-11-28T14:07:00Z", boalf["to"]);
         var pn = ParameterDefaults.For(ApiCatalog.Find("GET /datasets/PN/stream")!, now);
         Assert.Equal("2026-11-28T13:07:00Z", pn["from"]); Assert.Equal("2026-11-28T14:07:00Z", pn["to"]);
         Assert.Equal("29", pn["settlementPeriodFrom"]); Assert.Equal("29", pn["settlementPeriodTo"]);
