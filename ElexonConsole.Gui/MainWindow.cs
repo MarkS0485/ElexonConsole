@@ -246,6 +246,14 @@ public sealed class MainWindow : Window
         _insights.Update(); return _insights.Current!;
     }
 
+    /// <summary>Opens a generated Insights API page and fetches it again from the current source, waiting for the result and its chart (smoke).</summary>
+    public InsightsPage SmokeRefetchInsights(ElexonConsole.Insights.CatalogOperation op, int waitMs)
+    {
+        ShowApi(); _insights.Open(op, fetch: false); var p = _insights.Current!; p.Fetch();
+        for (int i = 0; i < waitMs / 20 && p.Busy; i++) { Thread.Sleep(20); Dispatcher.UIThread.RunJobs(); }
+        Dispatcher.UIThread.RunJobs(); _insights.Update(); return p;
+    }
+
     /// <summary>Selects a tab by title (smoke).</summary>
     public void SelectTab(string title) { var t = _tabs.First(x => x.Title == title); Select(t); }
 

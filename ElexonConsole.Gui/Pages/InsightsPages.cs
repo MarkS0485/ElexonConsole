@@ -87,10 +87,23 @@ public sealed class InsightsPage : IPage
     readonly TextBlock _url = W.T("", Ty.Mono, Pal.Text), _status = W.T("", Ty.Caption, Pal.Muted), _error = W.Note(), _desc = W.Note(), _tableNote = W.T("", Ty.Caption, Pal.Muted);
     readonly Dictionary<string, Func<string?>> _readers = new(); readonly Dictionary<string, Action<string?>> _writers = new();
     readonly Button _fetch, _json, _csv; readonly ScrollViewer _descBox;
+    // ---- automatic chart (drawn from the rows off the UI thread; the table keeps every row) ----
+    readonly LineChart _chart = new(); readonly ComboBox _plot = new() { MinWidth = 150 }; readonly WrapPanel _legend = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _chartInfo = W.T("", Ty.Caption, Pal.Muted), _noChart = W.T("", Ty.Caption, Pal.Muted); readonly Border _chartCard; readonly ChartTablePanel _split; readonly ResponseShape _specShape;
+    AutoChart? _auto; string? _value; bool _settingPlot; int _chartVersion;
     InsightsResult? _result; bool _busy; int _version, _shown = -1;
+
+    /// <summary>Series colours in fixed order (the app's palette; red is kept for alerts).</summary>
+    static readonly IBrush[] SeriesBrushes = { Pal.Accent, Pal.Green, Pal.Amber, Pal.Magenta, Pal.Orange, new SolidColorBrush(Color.Parse("#4F7CFF")), new SolidColorBrush(Color.Parse("#FF7AB6")), new SolidColorBrush(Color.Parse("#B8C4CF")) };
 
     public CatalogOperation Operation => _pm.Operation;
     public InsightsResult? Result => _result;
+    /// <summary>The chart drawn for the last result (null before any result).</summary>
+    public AutoChart? Chart => _auto;
+    public bool Busy => _busy;
+    /// <summary>The chart's series as drawn (smoke).</summary>
+    public int DrawnSeries => _chartCard.IsVisible ? _chart.Series.Count : 0;
+    public string NoChartText => _noChart.IsVisible ? _noChart.Text ?? "" : "";
     public string Title => _pm.Operation.Summary;
     public Control View { get; }
     public bool Fills => true;
@@ -130,9 +143,79 @@ public sealed class InsightsPage : IPage
 
         // ---- table ----
         var hs = new ScrollViewer { Content = _table, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var table = Kit.Card("Rows", Kit.Stack((_tableNote, 0), (hs, 1)), "column names and order as the API publishes them");
-        View = Kit.Rows((header, 0), (bar, 0), (table, 1));
-        Render();
+        var table = Kit.Card("Rows", Kit.Stack((_noChart, 0), (_tableNote, 0), (hs, 1)), "column names and order as the API publishes them");
+
+        // ---- chart ----
+        _specShape = ResponseShape.Of(op);
+        _plot.SelectionChanged += (_, _) => { if (!_settingPlot && _plot.SelectedItem is string v && v != _auto?.Value) { _value = v; Rechart(); } };
+        ToolTip.SetTip(_plot, "The numeric column to plot");
+        var chartTop = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) }, ColumnSpacing = 8 };
+        chartTop.Children.Add(W.Label("PLOT")); Grid.SetColumn(_plot, 1); chartTop.Children.Add(_plot); _legend.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(_legend, 2); chartTop.Children.Add(_legend);
+        _chartCard = Kit.Card("Chart", Kit.Stack((chartTop, 0), (_chart, 1), (_chartInfo, 0)), "drawn from the rows; times in UK local time");
+        _chartCard.IsVisible = false;
+        _split = new ChartTablePanel(_chartCard, table);
+        View = Kit.Rows((header, 0), (bar, 0), (_split, 1));
+        Render(); ShowChart();
+    }
+
+    /// <summary>Builds the chart for a result off the UI thread (tens of thousands of rows are fine: the drawing is downsampled, the table is not).</summary>
+    static (ResponseShape? Shape, AutoChart Chart) BuildChart(CatalogOperation op, InsightsResult r, string? value)
+    {
+        if (!r.Ok) return (null, AutoChart.None("no data"));
+        if (r.Rows.Count == 0) return (null, AutoChart.None("no rows to chart"));
+        try { var s = ResponseShape.Of(op, r.Rows, r.Columns); return (s, AutoChart.Build(s, r.Rows, value)); }
+        catch (Exception e) { return (null, AutoChart.None("the chart could not be built: " + e.Message)); }
+    }
+
+    void Rechart()
+    {
+        if (_result is not { } r) return;
+        int v = ++_chartVersion; var value = _value;
+        _ = Task.Run(() =>
+        {
+            var (_, c) = BuildChart(_pm.Operation, r, value);
+            Dispatcher.UIThread.Post(() => { if (v != _chartVersion || !ReferenceEquals(r, _result)) return; _auto = c; ShowChart(); });
+        });
+    }
+
+    void ShowChart()
+    {
+        var c = _auto;
+        bool on = c is { Kind: not AutoChartKind.None };
+        _chartCard.IsVisible = on; _chart.IsVisible = on;   // the layout check looks at every chart that is visible itself
+        if (!on)
+        {
+            string why = c?.Reason ?? (_specShape.NoChartReason is { } sr ? sr + " (from the spec's columns)" : _busy ? "drawn when the data arrives" : "drawn when the response has a time axis or categories and a numeric column");
+            _noChart.Text = (c == null && _specShape.NoChartReason == null ? "chart: " : "no chart: ") + why; _noChart.IsVisible = true; ToolTip.SetTip(_noChart, _noChart.Text);
+            _chart.SetEmpty(why); return;
+        }
+        _noChart.IsVisible = false;
+        _settingPlot = true;
+        try
+        {
+            if (!_plot.Items.Cast<object>().Select(o => (string)o).SequenceEqual(c!.NumericChoices)) { _plot.Items.Clear(); foreach (var n in c.NumericChoices) _plot.Items.Add(n); }
+            _plot.SelectedItem = c.Value; _plot.IsEnabled = c.NumericChoices.Count > 1;
+        }
+        finally { _settingPlot = false; }
+        var kind = c.Kind switch { AutoChartKind.Step => SeriesKind.Steps, AutoChartKind.Bar => SeriesKind.Bars, _ => SeriesKind.Line };
+        var series = c.Series.Select((s, i) => new ChartSeries("", SeriesBrushes[i % SeriesBrushes.Length], s.Points, kind, c.Kind == AutoChartKind.Bar ? 1 : c.HoldMinutes)).ToList();
+        var vals = c.Series.SelectMany(s => s.Points).Select(p => p.V).ToList();
+        double lo = vals.Min(), hi = vals.Max();
+        double? ylo = null, yhi = null;
+        if (c.Kind == AutoChartKind.Bar) { ylo = Math.Min(0, lo); yhi = Math.Max(0, hi); double pad = (yhi.Value - ylo.Value) * 0.06; if (ylo < 0) ylo -= pad; yhi += pad; if (yhi - ylo < 1e-9) { yhi += 1; } }
+        double range = Math.Max(1e-9, (yhi ?? hi) - (ylo ?? lo)); double step = range / 4; int dec = step >= 10 ? 0 : step >= 1 ? 1 : Math.Clamp((int)Math.Ceiling(-Math.Log10(step)) + 1, 1, 4);
+        _chart.Set(c.Value ?? "", c.Value + (c.Key != null ? $" by {c.Key}" : ""), series, 0, c.X1, c.Ticks, ylo, yhi, v => v.ToString(dec == 0 ? "N0" : "N" + dec, CultureInfo.InvariantCulture));
+        _legend.Children.Clear();
+        if (c.Key != null && c.Kind != AutoChartKind.Bar)
+        {
+            for (int i = 0; i < c.Series.Count; i++)
+            {
+                var sw = new Border { Width = 9, Height = 5, CornerRadius = new CornerRadius(1.5), Background = SeriesBrushes[i % SeriesBrushes.Length], VerticalAlignment = VerticalAlignment.Center };
+                _legend.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(0, 1, 14, 1), Children = { sw, W.T(c.Series[i].Name, Ty.Caption, Pal.Muted) } });
+            }
+            if (c.OtherKeys > 0) _legend.Children.Add(W.T($"+{c.OtherKeys} more in the table", Ty.Caption, Pal.Muted));
+        }
+        _chartInfo.Text = c.Note; ToolTip.SetTip(_chartInfo, c.Note);
     }
 
     static string RowsText(string at) => at switch { CatalogOperation.RowsData => "in data[]", CatalogOperation.RowsRoot => "a bare array", CatalogOperation.RowsObject => "one object", _ => "not described by the spec" };
@@ -224,16 +307,17 @@ public sealed class InsightsPage : IPage
     public void Fetch()
     {
         var b = _pm.Request();
-        if (!b.Ok) { _result = null; _busy = false; _version++; RenderError("cannot build the request: " + string.Join("; ", b.Errors), b.Url); return; }
-        int v = ++_version; _busy = true; var req = _pm.ToRequest(); var src = _m.Insights;
+        if (!b.Ok) { _result = null; _busy = false; _version++; RenderError("cannot build the request: " + string.Join("; ", b.Errors), b.Url); _auto = AutoChart.None("no data"); ShowChart(); return; }
+        int v = ++_version; _busy = true; var req = _pm.ToRequest(); var src = _m.Insights; var value = _value; int cv = ++_chartVersion;
         _ = Task.Run(async () =>
         {
             InsightsResult r;
             try { r = await src.FetchAsync(req, CancellationToken.None); }
             catch (Exception e) { r = new InsightsResult(req.Operation.Id, req.Values, b.Url, DateTime.UtcNow, null, null, "", src.Name, e.Message, null, Array.Empty<System.Text.Json.JsonElement>(), req.Operation.Columns.Select(c => c.Name).ToList()); }
-            Dispatcher.UIThread.Post(() => { if (v != _version) return; _result = r; _busy = false; Render(); });
+            var (_, chart) = BuildChart(req.Operation, r, value);   // off the UI thread, with the fetch
+            Dispatcher.UIThread.Post(() => { if (v != _version) return; _result = r; _busy = false; if (cv == _chartVersion) _auto = chart; Render(); ShowChart(); if (cv != _chartVersion) Rechart(); });
         });
-        Render();
+        _auto = null; Render(); ShowChart();
     }
 
     public void Update() { _url.Text = _pm.Request().Url; ToolTip.SetTip(_url, _url.Text); if (_shown != _version) Render(); }
@@ -300,5 +384,40 @@ public sealed class InsightsPage : IPage
         await using var s = await file.OpenWriteAsync(); s.SetLength(0);
         await using var w = new StreamWriter(s, new System.Text.UTF8Encoding(false)); await w.WriteAsync(text);
         _status.Text = $"saved {file.Name}";
+    }
+}
+
+/// <summary>The chart card and the rows card of a generic page: stacked (chart above the table) when there is height for both, side by side when the
+/// window is short, the table alone when there is no chart. A panel rather than a grid so the choice is made inside one layout pass.</summary>
+public sealed class ChartTablePanel : Panel
+{
+    /// <summary>Below this height the chart sits beside the table rather than above it.</summary>
+    public const double StackMin = 440;
+    readonly Control _chart, _table;
+    public ChartTablePanel(Control chart, Control table) { _chart = chart; _table = table; Children.Add(chart); Children.Add(table); }
+
+    public bool Stacked { get; private set; } = true;
+
+    (Rect Chart, Rect Table) Split(Size s)
+    {
+        double w = double.IsInfinity(s.Width) ? 1000 : s.Width, h = double.IsInfinity(s.Height) ? 800 : s.Height, g = Sp.Gap;
+        if (!_chart.IsVisible) return (default, new Rect(0, 0, w, h));
+        Stacked = h >= StackMin;
+        if (Stacked) { double ch = Math.Round(Math.Max(220, h * 0.5)); return (new Rect(0, 0, w, ch), new Rect(0, ch + g, w, Math.Max(0, h - ch - g))); }
+        double cw = Math.Round((w - g) * 0.5); return (new Rect(0, 0, cw, h), new Rect(cw + g, 0, Math.Max(0, w - cw - g), h));
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var (c, t) = Split(availableSize);
+        if (_chart.IsVisible) _chart.Measure(c.Size); _table.Measure(t.Size);
+        return new Size(double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width, double.IsInfinity(availableSize.Height) ? 0 : availableSize.Height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var (c, t) = Split(finalSize);
+        if (_chart.IsVisible) _chart.Arrange(c); _table.Arrange(t);
+        return finalSize;
     }
 }

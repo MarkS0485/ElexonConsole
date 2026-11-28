@@ -294,11 +294,22 @@ dataset code, path and summary. Every page has the same layout, built from the o
   start with a one-hour or one-period window, and B1610 25 days back, where its metered data is;
 - the rows in a table with the API's own column names in the spec's order, values as published (numbers are not
   re-rounded; fields the spec does not list are shown after its columns); the first 500 rows are drawn;
+- a chart above the table (beside it on short windows) when the response has a time axis or categories and a numeric
+  column: a line over time, or steps for settlement-period data (settlement day and period placed on the UK settlement
+  calendar, 46 or 50 periods on clock-change days); one series per category (fuelType, psrType, interconnectorName,
+  boundary, bmUnit, ...) for the eight largest, the rest named; bars for a single time or a snapshot by category. PLOT
+  picks the numeric column (it starts on quantity, generation, demand, price or volume where there is one). Large
+  responses are downsampled for drawing (the minimum and maximum of each bucket are kept); the table is not. A page
+  with nothing to chart says why in one line;
 - EXPORT JSON saves the last response exactly as published; EXPORT CSV fetches the API's own `format=csv`.
 
 A page fetches when it is first opened and on REFRESH (or REFRESH NOW) only; generated pages never poll. With
 `--offline` they make no requests. `--smoke` lays out one generated page per tag (offline) at the three sizes with the
-same checks; `--smoke --insights-live` makes those pages fetch live (a manual check; CI does not use it).
+same checks; `--smoke --insights-live` makes those pages fetch live (a manual check; CI does not use it). `--smoke` also
+draws every page that has a recorded real response in `ElexonConsole.Core.Tests/Fixtures` (offline) and fails unless its
+chart matches the one the core builds (`--fixtures <dir>` points elsewhere).
+`--pages marks`, `--pages insights` or `--pages insights:<text>` (operation id or tag) limits a smoke run to Mark's View or to
+the generated pages; the smoke window is never shown on the desktop (off screen, transparent, not activated).
 
 The pages are driven by `ElexonConsole.Core/Insights/ApiCatalog.json`, generated from the OpenAPI document by
 `ElexonConsole.CatalogGen` (see `spec/README.md`). Pages get data through `IInsightsSource` (live API now; an archive

@@ -1,0 +1,124 @@
+{
+    "note":  "Real Elexon Insights API responses recorded 2026-11-28 for the ResponseShape / chart tests and the GUI smoke (offline). Bodies are as published, except where trimmed says rows were dropped.",
+    "fixtures":  [
+                     {
+                         "file":  "FUELINST.json",
+                         "operation":  "GET /datasets/FUELINST",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/FUELINST?publishDateTimeFrom=2026-11-27T10:00:00Z\u0026publishDateTimeTo=2026-11-27T12:00:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "FUELHH.json",
+                         "operation":  "GET /datasets/FUELHH",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/FUELHH?settlementDateFrom=2026-11-27\u0026settlementDateTo=2026-11-27\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "FREQ.json",
+                         "operation":  "GET /datasets/FREQ",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/FREQ?measurementDateTimeFrom=2026-11-27T10:00:00Z\u0026measurementDateTimeTo=2026-11-27T10:30:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "SYSPRICES.json",
+                         "operation":  "GET /balancing/settlement/system-prices/{settlementDate}",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/balancing/settlement/system-prices/2026-11-27?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "SYSPRICES_2026-10-25.json",
+                         "operation":  "GET /balancing/settlement/system-prices/{settlementDate}",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/balancing/settlement/system-prices/2026-10-25?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "SYSPRICES_2026-03-29.json",
+                         "operation":  "GET /balancing/settlement/system-prices/{settlementDate}",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/balancing/settlement/system-prices/2026-03-29?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "DEMANDOUT.json",
+                         "operation":  "GET /demand/outturn",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/demand/outturn?settlementDateFrom=2026-11-26\u0026settlementDateTo=2026-11-27\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "DAYAHEAD.json",
+                         "operation":  "GET /forecast/demand/day-ahead",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/forecast/demand/day-ahead?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "OUTCURRENT.json",
+                         "operation":  "GET /generation/outturn/current",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/generation/outturn/current?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "MID.json",
+                         "operation":  "GET /datasets/MID",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/MID?from=2026-11-27T00:00:00Z\u0026to=2026-11-28T00:00:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "PN.json",
+                         "operation":  "GET /datasets/PN",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/PN?settlementDate=2026-11-27\u0026settlementPeriod=20\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  "rows of the first 12 BM units only"
+                     },
+                     {
+                         "file":  "SYSWARN.json",
+                         "operation":  "GET /datasets/SYSWARN",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/SYSWARN?publishDateTimeFrom=2026-10-01T00:00:00Z\u0026publishDateTimeTo=2026-11-28T00:00:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  "first 8 rows only"
+                     },
+                     {
+                         "file":  "TEMP.json",
+                         "operation":  "GET /datasets/TEMP",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/datasets/TEMP?publishDateTimeFrom=2026-11-01T00:00:00Z\u0026publishDateTimeTo=2026-11-28T00:00:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "INTERCONN.json",
+                         "operation":  "GET /generation/outturn/interconnectors",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/generation/outturn/interconnectors?settlementDateFrom=2026-11-27\u0026settlementDateTo=2026-11-27\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "WINDSOLAR.json",
+                         "operation":  "GET /generation/actual/per-type/wind-and-solar",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/generation/actual/per-type/wind-and-solar?from=2026-11-27T12:00:00Z\u0026to=2026-11-27T12:00:00Z\u0026format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "FUELINSTHHCUR.json",
+                         "operation":  "GET /generation/outturn/FUELINSTHHCUR",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/generation/outturn/FUELINSTHHCUR?format=json",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     },
+                     {
+                         "file":  "HEALTH.json",
+                         "operation":  "GET /health",
+                         "url":  "https://data.elexon.co.uk/bmrs/api/v1/health",
+                         "fetchedUtc":  "2026-11-28",
+                         "trimmed":  ""
+                     }
+                 ]
+}

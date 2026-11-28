@@ -76,14 +76,14 @@ public sealed class LineChart : Control
         {
             double y = Math.Round(PY(v)) + 0.5;
             ctx.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
-            ctx.DrawText(f, new Point(plot.Left - 6 - f.Width, Math.Clamp(y - f.Height / 2, 0, r.Height - f.Height)));
+            ctx.DrawText(f, new Point(plot.Left - 6 - f.Width, Math.Max(0, Math.Min(y - f.Height / 2, r.Height - f.Height))));
         }
         double lastRight = double.NegativeInfinity;
         foreach (var (x, label) in XTicks)
         {
             if (x < X0 || x > X1) continue; double px = Math.Round(PX(x)) + 0.5;
             ctx.DrawLine(grid, new Point(px, plot.Top), new Point(px, plot.Bottom));
-            var f = Ft(label, Ty.Micro, Pal.Muted); double tx = Math.Clamp(px - f.Width / 2, plot.Left - L / 2, r.Width - f.Width);
+            var f = Ft(label, Ty.Micro, Pal.Muted); double tx = Math.Max(plot.Left - L / 2, Math.Min(px - f.Width / 2, r.Width - f.Width));   // never throws on a chart narrower than its labels
             if (tx < lastRight + 6) continue;   // skip labels that would collide on a narrow chart
             ctx.DrawText(f, new Point(tx, plot.Bottom + 4)); lastRight = tx + f.Width;
         }
