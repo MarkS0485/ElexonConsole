@@ -35,6 +35,9 @@ public sealed class AppModel
     public AlertConfig Cfg { get; }
     public History History { get; }
     public OnDemand Od { get; } = new();
+    /// <summary>Where the generated Insights API pages get their data: the live API through the shared client, or nothing with --offline (the smoke test also
+    /// sets the offline source, so the generated pages make no requests).</summary>
+    public ElexonConsole.Insights.IInsightsSource Insights { get; set; }
     public TagSaver Tags { get; }
     public int BeforeMin { get; } = 30;
     public int AfterMin { get; } = 30;
@@ -52,6 +55,7 @@ public sealed class AppModel
         Log.Init(Path.GetFullPath(dir ?? Store.DefaultDir()));
         Store = new Store(dir);
         var api = new ElexonApi(); Api = api;
+        Insights = opt.ContainsKey("offline") ? new ElexonConsole.Insights.OfflineInsightsSource() : new ElexonConsole.Insights.LiveInsightsSource(api);
         Feeds = new Feeds(api, Store);
         Cfg = AlertConfig.Load(Store.Dir, opt);
         Alerts = new AlertEngine(Cfg, Store.Dir, new GuiBeepSink());

@@ -99,7 +99,8 @@ public sealed class MainWindow : Window
         _clockCap = W.T("", Ty.Caption, Pal.Muted), _settle = W.T("", Ty.Body, Pal.Accent, true), _status = W.T("", Ty.Caption, Pal.Muted), _tagMsg = W.T("", Ty.Caption, Pal.Green);
     readonly Border _badge = new() { IsVisible = false, Background = Pal.Red, CornerRadius = Sp.Pill, Padding = new Thickness(8, 1), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _badgeText = W.T("", Ty.Caption, Brushes.White, true);
-    TabPage? _current;
+    TabPage? _current; readonly InsightsBrowser _insights; bool _api;
+    readonly SectionPill _gMark, _gApi;
     public int PageCount => _tabs.Sum(t => t.Subs.Count);
     public IReadOnlyList<TabPage> Tabs => _tabs;
     public double ScaleFactor { get; private set; } = 1;
@@ -122,6 +123,9 @@ public sealed class MainWindow : Window
         _tabs.Add(new TabPage("Alerts", new AlertsPage(m), new NoticesPage(m), new HealthPage(m)));
         _tabs.Add(new TabPage("Tools", new TagsPage(m), new GlossaryPage()));
         _m.OpenUnit = id => { unit.Open(id); var t = _tabs.First(x => x.Contains(unit)); t.Show(unit); Select(t); };
+        _insights = new InsightsBrowser(m);
+        _gMark = new SectionPill("Mark's View", () => { if (_current != null) Select(_current); }); _gApi = new SectionPill("Insights API", ShowApi);
+        ToolTip.SetTip(_gMark, "The app's own pages: market, generation, settlement, outlook, assets, alerts and tools"); ToolTip.SetTip(_gApi, "Every Elexon Insights API endpoint, one page each, in the API's own format");
 
         // ---- header band ----
         var brand = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = Ty.Brand, FontWeight = FontWeight.Bold, Margin = new Thickness(10, 0, 0, 0) };
@@ -136,10 +140,11 @@ public sealed class MainWindow : Window
         var header = new Border { Background = Pal.Panel, BorderBrush = Pal.Accent, BorderThickness = new Thickness(0, 0, 0, 1.5), Height = 56, Padding = new Thickness(16, 0), Child = hg };
 
         // ---- one row of tabs ----
-        var tabs = new Border { Padding = new Thickness(8, 4, 8, 0), Child = _tabStrip };
+        var groups = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 10, 0), Children = { _gMark, _gApi } };
+        var tabs = new Border { Padding = new Thickness(8, 4, 8, 0), Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { groups, new Border { Width = 1, Height = 24, Background = Pal.Border, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }, _tabStrip } } };
 
         // ---- control strip and footer ----
-        var refresh = Flat("REFRESH NOW", "Poll every live feed now instead of waiting for its next turn"); refresh.Click += (_, _) => { foreach (var f in _m.Feeds.All) f.RefreshNow(); };
+        var refresh = Flat("REFRESH NOW", "Poll every live feed now instead of waiting for its next turn (and fetch the open Insights API page again)"); refresh.Click += (_, _) => { foreach (var f in _m.Feeds.All) f.RefreshNow(); if (_api) _insights.Refresh(); };
         var tag = Flat("TAG NOW", "Tag this moment and save the data around it"); var note = new TextBox { Width = 260, Watermark = "note (optional)" }; var save = new Button { Content = "SAVE TAG" };
         var fly = new Flyout { Content = new StackPanel { Spacing = Sp.Inner, Width = 280, Children = { W.T("TAG THIS MOMENT", Ty.Header, Pal.Accent, true), note, save, W.Note("Saves the data so far to tag-data/, then the full export once the window has passed.") } } };
         save.Click += (_, _) => { var (t, dir) = _m.TagNow(note.Text); _tagMsg.Text = $"tagged #{t.N}{(dir == null ? "" : " - data saved")}"; note.Text = ""; fly.Hide(); }; tag.Flyout = fly;
@@ -156,7 +161,7 @@ public sealed class MainWindow : Window
         _root = new Grid { Background = Pal.Bg, RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto) } };
         _root.Children.Add(header); Grid.SetRow(tabs, 1); _root.Children.Add(tabs); Grid.SetRow(_host, 2); _root.Children.Add(_host); Grid.SetRow(strip, 3); _root.Children.Add(strip); Grid.SetRow(footer, 4); _root.Children.Add(footer);
         _scale.Child = _root; Content = _scale;
-        KeyDown += (_, e) => { if (e.Key == Key.Tab && (e.KeyModifiers & KeyModifiers.Control) != 0) { Step((e.KeyModifiers & KeyModifiers.Shift) != 0 ? -1 : 1); e.Handled = true; } };
+        KeyDown += (_, e) => { if (!_api && e.Key == Key.Tab && (e.KeyModifiers & KeyModifiers.Control) != 0) { Step((e.KeyModifiers & KeyModifiers.Shift) != 0 ? -1 : 1); e.Handled = true; } };
         SizeChanged += (_, e) => SetScaleFor(e.NewSize);
         BuildTabStrip(); Select(_tabs[0]); UpdateFooter();
 
@@ -187,9 +192,14 @@ public sealed class MainWindow : Window
         }
     }
 
-    public void Select(TabPage t) { _current = t; BuildTabStrip(); _host.Content = t.View; t.Update(); }
+    public void Select(TabPage t) { _api = false; _current = t; _tabStrip.IsVisible = true; PaintGroups(); BuildTabStrip(); _host.Content = t.View; t.Update(); }
 
-    void Tick() { _m.Tick(); UpdateFooter(); _current?.Update(); }
+    /// <summary>Shows the Insights API group: the operation list and the open generic page (Mark's View keeps its selected tab).</summary>
+    public void ShowApi() { _api = true; _tabStrip.IsVisible = false; PaintGroups(); _host.Content = _insights.View; _insights.Update(); }
+
+    void PaintGroups() { _gMark.On = !_api; _gApi.On = _api; }
+
+    void Tick() { _m.Tick(); UpdateFooter(); if (_api) _insights.Update(); else _current?.Update(); }
 
     void UpdateFooter()
     {
@@ -226,6 +236,14 @@ public sealed class MainWindow : Window
             int i = 0; foreach (var k in v.GetVisualChildren()) Walk(k, path + "/" + k.GetType().Name + i++);
         }
         Walk(_scale, "root"); return bad;
+    }
+
+    /// <summary>Opens a generated Insights API page (smoke).</summary>
+    public InsightsPage SmokeShowInsights(ElexonConsole.Insights.CatalogOperation op, int waitMs) 
+    {
+        ShowApi(); _insights.Open(op);
+        for (int i = 0; i < waitMs / 20 && _insights.Current!.Result == null; i++) { Thread.Sleep(20); Dispatcher.UIThread.RunJobs(); }   // the first fetch completes off the UI thread
+        _insights.Update(); return _insights.Current!;
     }
 
     /// <summary>Selects a tab by title (smoke).</summary>

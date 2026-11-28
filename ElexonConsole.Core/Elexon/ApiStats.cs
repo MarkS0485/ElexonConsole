@@ -37,6 +37,9 @@ public sealed class ApiStats
     }
 }
 
+/// <summary>One HTTP response exactly as received: the full URL, status (null when the request never got an answer), content type, body text and when it arrived.</summary>
+public sealed record RawResponse(string Url, int? Status, string? Reason, string? ContentType, string Body, DateTime FetchedUtc, string? Error);
+
 /// <summary>Result of one call to the Elexon /health endpoint (no retries).</summary>
 public sealed record HealthResult(int? Status, long Milliseconds, string? Error, DateTime CheckedUtc)
 {

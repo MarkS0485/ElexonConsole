@@ -56,6 +56,8 @@ public static class Program
         try
         {
             builder.SetupWithoutStarting();
+            bool liveApi = opt.ContainsKey("insights-live");   // manual check only: generated pages fetch from the API; CI never passes it
+            if (!liveApi) App.Model.Insights = new ElexonConsole.Insights.OfflineInsightsSource();   // generated pages make no requests in the smoke test (their offline state is drawn)
             Task.Run(() => App.Model.PollOnceAsync()).GetAwaiter().GetResult();   // off the UI thread: the toolkit installs a synchronization context
             var w = new MainWindow(App.Model);
             try { w.ShowActivated = false; w.Position = new PixelPoint(-30000, -30000); w.Show(); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); } catch (Exception e) { Console.WriteLine("note: window not shown (" + e.Message + ")"); }
@@ -71,6 +73,16 @@ public static class Program
                     w.SelectTab(t.Title); t.Select(i); t.Update();
                     foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"{t.Title}/{t.Subs[i].Title}@{sz.Width:0}x{sz.Height:0}")); }
                 }
+            // Insights API: one generated page per spec tag (the tag's operation with the most parameters, so the widest parameter bar is checked), offline
+            var sample = ElexonConsole.Insights.ApiCatalog.ByTag().Select(g => g.Ops.OrderByDescending(o => o.Parameters.Count).ThenBy(o => o.Path, StringComparer.Ordinal).First()).ToList();
+            foreach (var op in sample)
+            {
+                var p = w.SmokeShowInsights(op, liveApi ? 30000 : 2000);
+                var r = p.Result;
+                if (liveApi) Console.WriteLine($"insights-live {op.Id}: {(r == null ? "no result" : $"HTTP {r.HttpStatus} {r.Rows.Count} rows {r.Error}")}");
+                else if (r?.Error == null || !r.Error.StartsWith("offline")) problems.Add($"Insights {op.Id}: expected the offline state, got {(r == null ? "no result" : r.Error ?? "data")}");
+                foreach (var sz in sizes) { w.LayoutAt(sz); problems.AddRange(w.CheckLayout($"Insights/{op.Tag}/{op.Id}@{sz.Width:0}x{sz.Height:0}")); }
+            }
             if (opt.TryGetValue("shots", out var dir) && dir != "true")
             {
                 Directory.CreateDirectory(dir);
@@ -79,9 +91,13 @@ public static class Program
                 foreach (var t in w.Tabs)
                     for (int i = 0; i < t.Subs.Count; i++, n++)
                         foreach (var sz in sizes) { w.SelectTab(t.Title); t.Select(i); t.Update(); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"{n:00}_{Safe(t.Title)}_{Safe(t.Subs[i].Title)}_{sz.Width:0}x{sz.Height:0}.png")); }
+                int k = 0;
+                foreach (var op in sample)
+                    foreach (var sz in sizes) { w.SmokeShowInsights(op, 0); w.LayoutAt(sz); w.SaveShot(sz, Path.Combine(dir, $"api{k++ / sizes.Length:00}_{Safe(op.Tag)}_{Safe(op.Path)}_{sz.Width:0}x{sz.Height:0}.png")); }
             }
             if (problems.Count > 0) { Console.WriteLine($"SMOKE FAILED ({problems.Count}): " + string.Join(" | ", problems.Take(25))); return 1; }
             Console.WriteLine($"SMOKE OK: {w.PageCount} pages in {w.Tabs.Count} tabs updated with live data, no load errors, layout checked at 1100x700, 1920x1080 and 3840x2160 with no zero-sized or clipped card");
+            Console.WriteLine($"SMOKE OK: {sample.Count} generated Insights API pages (one per tag, {(liveApi ? "live" : "offline state")}) laid out at the same sizes with no zero-sized or clipped card and no text off the type scale");
             return 0;
         }
         catch (Exception e) { Console.WriteLine("SMOKE FAILED: " + e); return 1; }

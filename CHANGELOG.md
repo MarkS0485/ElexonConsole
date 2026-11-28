@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+- Desktop app: an "Insights API" group with one page for every operation of the Elexon Insights API (326), listed by spec tag with search by dataset code, path or summary. Each page shows the endpoint, the request URL, the spec's description and provenance, a parameter bar built from the spec (date and time pickers, settlement period 1-50, enumerations, BM unit search, lists), the rows with the API's own column names in schema order, and export of the response as published (JSON) or the API's own CSV. Pages fetch when opened and on refresh only.
+- A catalog of every API operation (`Insights/ApiCatalog.json` in the core library) generated from the OpenAPI document by the new `ElexonConsole.CatalogGen` tool, and a data-source interface for the generated pages that keeps each raw response with its URL, fetch time and status.
+- Tests: `ElexonConsole.Core.Tests` checks that the catalog covers every operation of the spec and builds a valid request from the defaults of every operation, including clock-change days; CI runs it.
+
 ### Changed
+- The desktop app's existing pages are grouped under "Mark's View", unchanged.
+- The local API definition was refreshed (2026-11-28): 8 new SAA Market Reports operations, 28 changed; see `spec/README.md`.
 - Desktop app design pass: one type scale and one spacing scale used by every page, every page fills the window (tables scroll inside their card), one table style with right-aligned monospace figures, thin ticked GridSim-style dials, charts without a second inner frame, Fluent controls restyled to the dark theme with a cyan accent, loading and error text inside the cards, and `--smoke --shots` renders all 22 pages and fails on text off the type scale.
 - The console High price screen now uses the shared report code in the core library; its output is unchanged.
 - The API client, feeds, history, alerts, beep queue and calculations now live in a shared `ElexonConsole.Core` library (BCL only); the console app keeps the rendering and input and behaves as before.

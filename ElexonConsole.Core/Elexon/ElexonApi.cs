@@ -174,6 +174,32 @@ public sealed class ElexonApi : IElexonApi
         }
     }
 
+    /// <summary>One GET of a path under <see cref="BaseUrl"/> with the same retries, backoff and request counting as every other call, returning the response
+    /// as published (status, content type, body text) instead of throwing on an HTTP error, for the generic Insights pages and a future archive.
+    /// A network failure after the last retry comes back with a null status and the error text.</summary>
+    public async Task<RawResponse> FetchRawAsync(string relative, CancellationToken ct)
+    {
+        string url = $"{BaseUrl}/{relative.TrimStart('/')}";
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var resp = await _http.GetAsync(url, ct);
+                Stats.Record((int)resp.StatusCode, resp.Headers.RetryAfter?.Delta);
+                bool transient = resp.StatusCode == HttpStatusCode.TooManyRequests || (int)resp.StatusCode >= 500;
+                if (transient && attempt < MaxRetries) { await Backoff(attempt, ct); continue; }
+                string body = await resp.Content.ReadAsStringAsync(ct);
+                return new RawResponse(url, (int)resp.StatusCode, resp.ReasonPhrase, resp.Content.Headers.ContentType?.ToString(), body, DateTime.UtcNow, null);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && (e is HttpRequestException || e is TaskCanceledException))
+            {
+                Stats.Record(null);
+                if (attempt >= MaxRetries) return new RawResponse(url, null, null, null, "", DateTime.UtcNow, e.Message);
+                await Backoff(attempt, ct);
+            }
+        }
+    }
+
     static Task Backoff(int attempt, CancellationToken ct) =>
         Task.Delay(TimeSpan.FromMilliseconds(Math.Min(10_000, 400 * Math.Pow(2, attempt))), ct);
 }

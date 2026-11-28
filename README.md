@@ -43,7 +43,10 @@ Open `ElexonConsole.slnx` in Visual Studio, or open the repository folder in VS 
 the recommended C# Dev Kit extension for IntelliSense. Builds emit `ElexonConsole.xml` with the
 XML documentation used for IntelliSense.
 
-GitHub Actions builds and smoke-tests the CLI on Windows and Linux for pull requests and pushes to
+`ElexonConsole.Core.Tests` (xUnit, no network) checks the Insights API catalog against the spec and builds a request
+from the defaults of every operation: `dotnet test ElexonConsole.slnx -c Release`.
+
+GitHub Actions builds, runs the tests and smoke-tests the CLI on Windows and Linux for pull requests and pushes to
 `main`. The Windows installer workflow runs on version tags such as `v1.2.3` or on manual dispatch
 and uploads setup and the corresponding source archive as a workflow artifact.
 
@@ -274,6 +277,32 @@ The styled pieces (`TitleCard`, `KpiBand`, `Kit.Card`, `Kit.Pill`, `FuelRow`, `D
 Sizing: every page is a star-sized grid that fills the window; tables and long text scroll inside their own card. The whole shell is scaled by a factor taken from the window size (1.0 at 1600x940, clamped to 0.85-2.6), so it fits 1100x700 and scales to 4K.
 `--smoke --shots <dir>` also lays the shell out at 1100x700, 1920x1080 and 3840x2160, fails on any zero-sized card, chart, dial or table, any clipped card or any text whose size is not on the type scale, and writes a PNG of every page at each size.
 Not copied from GridSim: its menu bar, its bundled Barlow font (used if installed, then Bahnschrift, Segoe UI or Arial) and its code. `--smoke` fails if any page's background load or any feed reports an error.
+
+### Insights API pages
+
+Two group pills sit left of the tabs. **Mark's View** holds the pages above, unchanged. **Insights API** has one page for
+every operation of the Elexon Insights API (326 in the current spec), listed by the spec's tags with a search box over
+dataset code, path and summary. Every page has the same layout, built from the operation's catalog entry:
+
+- a header with the summary, the endpoint (`GET /datasets/FUELINST`), the full request URL (copyable), the spec's
+  description, the source, fetch time, HTTP status, row count and any error, with the URL;
+- a parameter bar made from the operation's parameters: date pickers, date and UTC time, settlement period 1-50
+  (46 or 50 on clock-change days), drop-downs for the spec's enumerations, BM unit search over the reference list,
+  comma-separated lists for array parameters. Starting values: today and the current settlement period on the UK
+  settlement calendar, the last 24 hours for time windows, the spec's example for other required values; optional
+  parameters start empty, so the API applies its own default. Per-unit, per-period datasets (PN, BOD, MELS, B1610, ...)
+  start with a one-hour or one-period window, and B1610 25 days back, where its metered data is;
+- the rows in a table with the API's own column names in the spec's order, values as published (numbers are not
+  re-rounded; fields the spec does not list are shown after its columns); the first 500 rows are drawn;
+- EXPORT JSON saves the last response exactly as published; EXPORT CSV fetches the API's own `format=csv`.
+
+A page fetches when it is first opened and on REFRESH (or REFRESH NOW) only; generated pages never poll. With
+`--offline` they make no requests. `--smoke` lays out one generated page per tag (offline) at the three sizes with the
+same checks; `--smoke --insights-live` makes those pages fetch live (a manual check; CI does not use it).
+
+The pages are driven by `ElexonConsole.Core/Insights/ApiCatalog.json`, generated from the OpenAPI document by
+`ElexonConsole.CatalogGen` (see `spec/README.md`). Pages get data through `IInsightsSource` (live API now; an archive
+can be added behind it), and every result keeps the raw response with its URL, fetch time and status.
 
 ### Console screen to desktop page
 
