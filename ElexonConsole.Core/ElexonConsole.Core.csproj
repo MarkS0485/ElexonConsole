@@ -10,4 +10,9 @@
   </PropertyGroup>
 
   <!-- The shared core has no package references: BCL only. -->
+
+  <!-- Every Elexon Insights API operation, generated from spec/elexon_spec.json by ElexonConsole.CatalogGen (see spec/README.md). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Insights\ApiCatalog.json" LogicalName="ElexonConsole.Insights.ApiCatalog.json" />
+  </ItemGroup>
 </Project>

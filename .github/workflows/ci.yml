@@ -22,5 +22,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build ElexonConsole.slnx -c Release
+      - run: dotnet test ElexonConsole.slnx -c Release --no-build
       - run: dotnet run --no-build -c Release --project ElexonConsole -- --help
       - run: dotnet run --no-build -c Release --project ElexonConsole -- --offline --once --data ${{ runner.temp }}/ec-smoke
